@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="540" viewBox="0 0 1200 540" role="img" aria-label="并排阅读与伴读对话界面示意">
+  <defs>
+    <filter id="winshadow" x="-5%" y="-5%" width="110%" height="112%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#26335A" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="540" rx="20" fill="#FFFFFF" stroke="#E3E8F5" filter="url(#winshadow)"/>
+  <g font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <!-- window bar -->
+    <path d="M0 20 A20 20 0 0 1 20 0 H1180 A20 20 0 0 1 1200 20 V44 H0 Z" fill="#F3F5FA"/>
+    <circle cx="26" cy="22" r="6" fill="#D9825B"/>
+    <circle cx="46" cy="22" r="6" fill="#E8B86A"/>
+    <circle cx="66" cy="22" r="6" fill="#3F9E9A"/>
+    <text x="600" y="27" font-size="13" fill="#5B6580" text-anchor="middle">论文阅读 · 并排对话（界面示意）</text>
+
+    <!-- left chat panel -->
+    <rect x="24" y="64" width="436" height="452" rx="14" fill="#FAFBFD" stroke="#E3E8F5"/>
+    <text x="46" y="94" font-size="15" font-weight="700" fill="#1F2A4D">伴读教练</text>
+    <rect x="330" y="78" width="108" height="26" rx="13" fill="#EEF2FF"/>
+    <text x="384" y="95" font-size="11.5" fill="#445699" text-anchor="middle">分级引导模式</text>
+
+    <g>
+      <rect x="196" y="120" width="238" height="40" rx="14" fill="#4B5D8F"/>
+      <text x="315" y="145" font-size="13.5" fill="#FFFFFF" text-anchor="middle">这篇论文的核心假设是什么？</text>
+
+      <circle cx="54" cy="196" r="16" fill="#EEF2FF" stroke="#C9D4F5"/>
+      <text x="54" y="201" font-size="12" font-weight="700" fill="#4B5D8F" text-anchor="middle">教</text>
+      <rect x="78" y="174" width="356" height="92" rx="14" fill="#FFFFFF" stroke="#E3E8F5"/>
+      <text x="96" y="200" font-size="13" fill="#26335A">先别急着看摘要。</text>
+      <text x="96" y="222" font-size="13" fill="#26335A">读完第 2 节后，试着用自己的话回答：</text>
+      <text x="96" y="248" font-size="13" fill="#4B5D8F" font-weight="600">1. 作者为什么要引入这个模型？</text>
+
+      <rect x="264" y="290" width="170" height="40" rx="14" fill="#4B5D8F"/>
+      <text x="349" y="315" font-size="13.5" fill="#FFFFFF" text-anchor="middle">为了让预测更稳定？</text>
+
+      <circle cx="54" cy="366" r="16" fill="#EEF2FF" stroke="#C9D4F5"/>
+      <text x="54" y="371" font-size="12" font-weight="700" fill="#4B5D8F" text-anchor="middle">教</text>
+      <rect x="78" y="344" width="356" height="80" rx="14" fill="#FFFFFF" stroke="#E3E8F5"/>
+      <text x="96" y="370" font-size="13" fill="#26335A">接近了。再看第 2.3 节：</text>
+      <text x="96" y="392" font-size="13" fill="#26335A">它和数据里的哪个特征有关？</text>
+      <text x="96" y="412" font-size="12" fill="#7C87A3">（答完再往下读，不用猜）</text>
+    </g>
+
+    <rect x="44" y="452" width="396" height="46" rx="23" fill="#FFFFFF" stroke="#D5DDF7"/>
+    <text x="64" y="480" font-size="12.5" fill="#9AA4BC">问这篇论文，或让它带你读…</text>
+    <circle cx="416" cy="475" r="16" fill="#6C7FD8"/>
+    <path d="M416 483 v-15 m-6 6 l6 -6 l6 6" stroke="#FFFFFF" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- right reader panel -->
+    <rect x="476" y="64" width="700" height="452" rx="14" fill="#F8F9FC" stroke="#E3E8F5"/>
+    <text x="498" y="94" font-size="15" font-weight="700" fill="#1F2A4D">示例论文标题</text>
+    <text x="1154" y="94" font-size="11.5" fill="#8B97B8" text-anchor="end">#42 · 示例专题</text>
+
+    <g font-size="11.5" fill="#44506D">
+      <rect x="498" y="108" width="84" height="28" rx="14" fill="#FFFFFF" stroke="#DDE3F2"/>
+      <text x="540" y="126" text-anchor="middle">范围：本篇</text>
+      <rect x="592" y="108" width="42" height="28" rx="14" fill="#FFFFFF" stroke="#DDE3F2"/>
+      <text x="613" y="126" text-anchor="middle">A</text>
+      <rect x="644" y="108" width="72" height="28" rx="14" fill="#FFFFFF" stroke="#DDE3F2"/>
+      <text x="680" y="126" text-anchor="middle">Σ 公式</text>
+      <rect x="726" y="108" width="56" height="28" rx="14" fill="#FFFFFF" stroke="#DDE3F2"/>
+      <text x="754" y="126" text-anchor="middle">设置</text>
+      <rect x="1034" y="108" width="112" height="28" rx="14" fill="#E8F6F4" stroke="#BFE3DD"/>
+      <text x="1090" y="126" text-anchor="middle" fill="#2C7A76">全文索引已就绪</text>
+    </g>
+
+    <rect x="504" y="152" width="644" height="348" rx="8" fill="#FFFFFF" stroke="#E3E8F5"/>
+    <!-- left edge accent -->
+    <rect x="504" y="152" width="6" height="348" rx="3" fill="#DCE4F7"/>
+
+    <text x="540" y="194" font-size="19" font-weight="700" fill="#1F2A4D">Example Study of a Generic Process</text>
+    <text x="540" y="218" font-size="12" fill="#7C87A3">Jane Doe, John Smith · Example Journal · 2024</text>
+
+    <rect x="540" y="238" width="572" height="86" rx="8" fill="#F7FAFC" stroke="#C9D4F5"/>
+    <text x="556" y="262" font-size="12.5" font-weight="700" fill="#26335A">Abstract</text>
+    <rect x="556" y="274" width="520" height="8" rx="4" fill="#DDE3F2"/>
+    <rect x="556" y="290" width="500" height="8" rx="4" fill="#DDE3F2"/>
+    <rect x="556" y="306" width="300" height="8" rx="4" fill="#DDE3F2"/>
+
+    <text x="540" y="356" font-size="13" font-weight="700" fill="#26335A">1   Introduction</text>
+    <rect x="540" y="368" width="272" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="540" y="382" width="272" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="540" y="396" width="264" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="540" y="410" width="272" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="540" y="424" width="240" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="540" y="438" width="272" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="540" y="452" width="264" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="540" y="466" width="200" height="7" rx="3.5" fill="#E7EBF5"/>
+
+    <rect x="832" y="368" width="272" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="832" y="382" width="272" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="832" y="396" width="250" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="832" y="410" width="272" height="7" rx="3.5" fill="#FFE9CF"/>
+    <rect x="832" y="424" width="272" height="7" rx="3.5" fill="#FFE9CF"/>
+    <rect x="832" y="438" width="240" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="832" y="452" width="264" height="7" rx="3.5" fill="#E7EBF5"/>
+    <rect x="832" y="466" width="216" height="7" rx="3.5" fill="#E7EBF5"/>
+
+    <!-- highlight badge -->
+    <rect x="956" y="400" width="140" height="30" rx="15" fill="#FFFFFF" stroke="#F0D6BD"/>
+    <circle cx="974" cy="415" r="5" fill="#3F9E9A"/>
+    <text x="986" y="419" font-size="11.5" fill="#8A5A33">第 2.3 节 · 高亮</text>
+
+    <!-- page pill -->
+    <rect x="748" y="512" width="120" height="30" rx="15" fill="#FFFFFF" stroke="#E3E8F5"/>
+    <text x="808" y="531" font-size="12" fill="#5B6580" text-anchor="middle">1 / 20</text>
+  </g>
+</svg>

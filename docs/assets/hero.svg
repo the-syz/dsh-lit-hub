@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-label="dsh-lit-hub：DeepSeek Harness 文献管理插件">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1C2545"/>
+      <stop offset="0.55" stop-color="#33437A"/>
+      <stop offset="1" stop-color="#4B5D8F"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3F9E9A"/>
+      <stop offset="1" stop-color="#6C7FD8"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#6C7FD8" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#6C7FD8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#3F9E9A" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#3F9E9A" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#111A33" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="420" rx="28" fill="url(#bg)"/>
+  <circle cx="1010" cy="40" r="250" fill="url(#glow1)"/>
+  <circle cx="1150" cy="400" r="210" fill="url(#glow2)"/>
+
+  <g opacity="0.12" stroke="#FFFFFF" stroke-width="1">
+    <path d="M0 340 H1200 M0 380 H1200"/>
+    <path d="M0 0 V420" transform="translate(760 0)"/>
+  </g>
+
+  <g font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="72" y="92" font-size="14" letter-spacing="3.5" fill="#A9B8E8" font-weight="600">DEEPSEEK HARNESS PLUGIN</text>
+    <text x="68" y="172" font-size="76" font-weight="800" fill="#FFFFFF" letter-spacing="-1">dsh-lit-hub</text>
+    <text x="72" y="226" font-size="23" fill="#DCE4FA">把论文的「收进来 · 理清楚 · 读进去 · 用起来」</text>
+    <text x="72" y="260" font-size="23" fill="#DCE4FA">放进 DeepSeek Harness</text>
+
+    <g transform="translate(72 296)">
+      <rect x="0" y="0" width="92" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.12" stroke="#FFFFFF" stroke-opacity="0.28"/>
+      <text x="46" y="26" font-size="15" fill="#F2F5FF" text-anchor="middle">本地优先</text>
+      <rect x="104" y="0" width="124" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.12" stroke="#FFFFFF" stroke-opacity="0.28"/>
+      <text x="166" y="26" font-size="15" fill="#F2F5FF" text-anchor="middle">收件箱自动化</text>
+      <rect x="240" y="0" width="110" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.12" stroke="#FFFFFF" stroke-opacity="0.28"/>
+      <text x="295" y="26" font-size="15" fill="#F2F5FF" text-anchor="middle">阅读 · 伴读</text>
+      <rect x="362" y="0" width="110" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.12" stroke="#FFFFFF" stroke-opacity="0.28"/>
+      <text x="417" y="26" font-size="15" fill="#F2F5FF" text-anchor="middle">多平台同步</text>
+    </g>
+  </g>
+
+  <g transform="translate(790 92)">
+    <rect x="24" y="26" width="320" height="212" rx="18" fill="#FFFFFF" fill-opacity="0.35" transform="rotate(4 184 132)"/>
+    <rect x="0" y="0" width="320" height="212" rx="18" fill="#FFFFFF" filter="url(#soft)"/>
+    <circle cx="26" cy="24" r="6" fill="#D9825B"/>
+    <circle cx="46" cy="24" r="6" fill="#E8B86A"/>
+    <circle cx="66" cy="24" r="6" fill="#3F9E9A"/>
+    <text x="300" y="29" font-size="12" fill="#8A94AD" text-anchor="end" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">文献库</text>
+
+    <rect x="22" y="52" width="78" height="146" rx="10" fill="#F3F5FB"/>
+    <rect x="34" y="66" width="54" height="8" rx="4" fill="#C9D2E8"/>
+    <rect x="34" y="86" width="58" height="8" rx="4" fill="#DDE3F2"/>
+    <rect x="34" y="106" width="42" height="8" rx="4" fill="#DDE3F2"/>
+    <rect x="34" y="126" width="52" height="8" rx="4" fill="#6C7FD8" fill-opacity="0.55"/>
+    <rect x="34" y="146" width="46" height="8" rx="4" fill="#DDE3F2"/>
+
+    <rect x="116" y="52" width="184" height="54" rx="10" fill="#F7F9FE" stroke="#E3E8F5"/>
+    <rect x="130" y="66" width="120" height="9" rx="4.5" fill="#33437A"/>
+    <rect x="130" y="84" width="70" height="7" rx="3.5" fill="#A9B2CB"/>
+    <rect x="258" y="68" width="30" height="22" rx="11" fill="#3F9E9A" fill-opacity="0.16"/>
+    <circle cx="273" cy="79" r="5" fill="#3F9E9A"/>
+
+    <rect x="116" y="116" width="184" height="44" rx="10" fill="#FFFFFF" stroke="#E3E8F5"/>
+    <rect x="130" y="128" width="10" height="20" rx="4" fill="#C9D2E8"/>
+    <rect x="148" y="128" width="96" height="8" rx="4" fill="#33437A" fill-opacity="0.75"/>
+    <rect x="148" y="143" width="66" height="6" rx="3" fill="#A9B2CB"/>
+
+    <rect x="116" y="170" width="184" height="28" rx="14" fill="#FFF4EA"/>
+    <circle cx="132" cy="184" r="4" fill="#D9825B"/>
+    <text x="142" y="188" font-size="11" fill="#9A5B35" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">示例专题 · 12 篇</text>
+
+    <g transform="translate(-26 236)">
+      <rect x="0" y="0" width="98" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.95" filter="url(#soft)"/>
+      <circle cx="18" cy="17" r="5" fill="#3F9E9A"/>
+      <text x="30" y="22" font-size="13" fill="#26335A" font-weight="600" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">Zotero</text>
+      <rect x="110" y="0" width="82" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.95" filter="url(#soft)"/>
+      <circle cx="128" cy="17" r="5" fill="#6C7FD8"/>
+      <text x="140" y="22" font-size="13" fill="#26335A" font-weight="600" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">IMA</text>
+      <rect x="204" y="0" width="116" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.95" filter="url(#soft)"/>
+      <circle cx="222" cy="17" r="5" fill="#D9825B"/>
+      <text x="234" y="22" font-size="13" fill="#26335A" font-weight="600" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">Obsidian</text>
+    </g>
+  </g>
+</svg>

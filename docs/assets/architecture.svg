@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-label="dsh-lit-hub 架构：客户端 UI、Host 插件、功能模块、本地存储">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8B97B8"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="640" rx="24" fill="#F6F8FC" stroke="#E3E8F5"/>
+  <g font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="60" y="46" font-size="22" font-weight="700" fill="#1F2A4D">架构总览</text>
+    <text x="1140" y="46" font-size="12.5" fill="#7C87A3" text-anchor="end">纯 HTTP 同源接口 · 可选服务懒加载</text>
+
+    <!-- client -->
+    <rect x="60" y="68" width="1080" height="92" rx="16" fill="#EEF2FF" stroke="#C9D4F5"/>
+    <text x="84" y="96" font-size="11" letter-spacing="2.5" fill="#6C7FD8" font-weight="700">CLIENT</text>
+    <text x="84" y="122" font-size="16" font-weight="700" fill="#1F2A4D">DSH Web UI（lib/client.js）</text>
+    <g font-size="13" fill="#33437A">
+      <rect x="430" y="96" width="104" height="36" rx="18" fill="#FFFFFF" stroke="#D5DDF7"/>
+      <text x="482" y="119" text-anchor="middle">文献库面板</text>
+      <rect x="544" y="96" width="74" height="36" rx="18" fill="#FFFFFF" stroke="#D5DDF7"/>
+      <text x="581" y="119" text-anchor="middle">收件箱</text>
+      <rect x="628" y="96" width="104" height="36" rx="18" fill="#FFFFFF" stroke="#D5DDF7"/>
+      <text x="680" y="119" text-anchor="middle">阅读器页签</text>
+      <rect x="742" y="96" width="74" height="36" rx="18" fill="#FFFFFF" stroke="#D5DDF7"/>
+      <text x="779" y="119" text-anchor="middle">设置页</text>
+      <rect x="826" y="96" width="88" height="36" rx="18" fill="#FFFFFF" stroke="#D5DDF7"/>
+      <text x="870" y="119" text-anchor="middle">右键菜单</text>
+    </g>
+    <line x1="600" y1="160" x2="600" y2="186" stroke="#8B97B8" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- host -->
+    <rect x="60" y="190" width="1080" height="96" rx="16" fill="#E8F6F4" stroke="#9FD1C9"/>
+    <text x="84" y="218" font-size="11" letter-spacing="2.5" fill="#2C7A76" font-weight="700">HOST</text>
+    <text x="84" y="244" font-size="16" font-weight="700" fill="#1F2A4D">/lit-hub/api/* 路由与后台任务</text>
+    <g font-size="13" fill="#1F4F4B">
+      <rect x="430" y="218" width="96" height="36" rx="18" fill="#FFFFFF" stroke="#BFE3DD"/>
+      <text x="478" y="241" text-anchor="middle">鉴权与分发</text>
+      <rect x="536" y="218" width="96" height="36" rx="18" fill="#FFFFFF" stroke="#BFE3DD"/>
+      <text x="584" y="241" text-anchor="middle">任务进度</text>
+      <rect x="642" y="218" width="110" height="36" rx="18" fill="#FFFFFF" stroke="#BFE3DD"/>
+      <text x="697" y="241" text-anchor="middle">阅读器静态页</text>
+      <rect x="762" y="218" width="150" height="36" rx="18" fill="#FFFFFF" stroke="#BFE3DD"/>
+      <text x="837" y="241" text-anchor="middle">工具注册 · 伴读预设</text>
+    </g>
+    <line x1="600" y1="286" x2="600" y2="310" stroke="#8B97B8" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- modules -->
+    <rect x="60" y="314" width="1080" height="162" rx="16" fill="#FFFFFF" stroke="#E3E8F5"/>
+    <text x="84" y="340" font-size="11" letter-spacing="2.5" fill="#8B97B8" font-weight="700">MODULES</text>
+
+    <g font-size="13.5" fill="#26335A" font-weight="600">
+      <rect x="84" y="354" width="244" height="48" rx="11" fill="#F7F9FE" stroke="#DCE4F7"/>
+      <text x="206" y="383" text-anchor="middle">库与扫描 · 路径校验</text>
+
+      <rect x="342" y="354" width="244" height="48" rx="11" fill="#F7F9FE" stroke="#DCE4F7"/>
+      <text x="464" y="383" text-anchor="middle">收件箱 · 解析 · 查重</text>
+
+      <rect x="600" y="354" width="244" height="48" rx="11" fill="#F7F9FE" stroke="#DCE4F7"/>
+      <text x="722" y="383" text-anchor="middle">检索 · 全文索引 · 术语</text>
+
+      <rect x="858" y="354" width="244" height="48" rx="11" fill="#F7F9FE" stroke="#DCE4F7"/>
+      <text x="980" y="383" text-anchor="middle">元数据补齐 · 待补清单</text>
+
+      <rect x="84" y="414" width="244" height="48" rx="11" fill="#F7F9FE" stroke="#DCE4F7"/>
+      <text x="206" y="443" text-anchor="middle">平台适配 Zotero · IMA · Obsidian</text>
+
+      <rect x="342" y="414" width="244" height="48" rx="11" fill="#F7F9FE" stroke="#DCE4F7"/>
+      <text x="464" y="443" text-anchor="middle">引用导出 BibTeX · RIS · EndNote</text>
+
+      <rect x="600" y="414" width="244" height="48" rx="11" fill="#F7F9FE" stroke="#DCE4F7"/>
+      <text x="722" y="443" text-anchor="middle">建库向导 · 发现 · 清理</text>
+
+      <rect x="858" y="414" width="244" height="48" rx="11" fill="#F7F9FE" stroke="#DCE4F7"/>
+      <text x="980" y="443" text-anchor="middle">内置阅读器 · 伴读预设</text>
+    </g>
+    <line x1="600" y1="476" x2="600" y2="504" stroke="#8B97B8" stroke-width="2" marker-end="url(#arrow)"/>
+
+    <!-- storage -->
+    <rect x="60" y="508" width="1080" height="102" rx="16" fill="#FFF6EE" stroke="#F0D6BD"/>
+    <text x="84" y="534" font-size="11" letter-spacing="2.5" fill="#B37A4B" font-weight="700">STORAGE</text>
+    <g>
+      <rect x="84" y="548" width="320" height="44" rx="11" fill="#FFFFFF" stroke="#EFDCC9"/>
+      <text x="102" y="575" font-size="13.5" fill="#26335A" font-weight="600">文献库目录</text>
+      <text x="386" y="575" font-size="12.5" fill="#7C87A3" text-anchor="end">专题 / PDF + meta.json</text>
+
+      <rect x="420" y="548" width="320" height="44" rx="11" fill="#FFFFFF" stroke="#EFDCC9"/>
+      <text x="438" y="575" font-size="13.5" fill="#26335A" font-weight="600">.hub</text>
+      <text x="722" y="575" font-size="12.5" fill="#7C87A3" text-anchor="end">索引 · 备份 · 回收站</text>
+
+      <rect x="756" y="548" width="360" height="44" rx="11" fill="#FFFFFF" stroke="#EFDCC9"/>
+      <text x="774" y="575" font-size="13.5" fill="#26335A" font-weight="600">机器本地</text>
+      <text x="1098" y="575" font-size="12.5" fill="#7C87A3" text-anchor="end">local.json · DPAPI 凭据</text>
+    </g>
+  </g>
+</svg>
