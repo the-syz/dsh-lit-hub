@@ -131,7 +131,7 @@ npm run check        # 测试 + 语法检查，全部隔离在临时目录
 | 文档 | 内容 |
 | --- | --- |
 | [docs/design.md](docs/design.md) | 架构、模块划分、磁盘约定、核心流程、扩展点与限制 |
-| [docs/security.md](docs/security.md) | 数据边界、凭据处理、网络出口、本地安全措施与公开仓库自检清单 |
+| [docs/security.md](docs/security.md) | 数据边界、凭据处理、网络出口与本地安全措施 |
 | [docs/zotero-workflow.md](docs/zotero-workflow.md) | Zotero 匹配策略、extra 字段、附件方式、状态与限速 |
 | [docs/ima-sync.md](docs/ima-sync.md) | IMA 配置、上传流程、对账与索引笔记 |
 | [docs/obsidian-sync.md](docs/obsidian-sync.md) | Obsidian 笔记结构与 frontmatter、索引页、路径安全 |
@@ -172,7 +172,6 @@ dsh-lit-hub/
 npm test               # 逐文件运行全部测试（隔离 DSH_HOME 于临时目录）
 npm run check          # 语法检查 + 全部测试
 node test/config-health.mjs   # 配置体检（需要已配置的 DSH_HOME）
-npm pack --dry-run     # 查看发布包内容
 ```
 
 - 测试不会触碰你本机真实的文献库与 `local.json`；需要真实库的体检请看 `config-health.mjs`。
@@ -184,15 +183,6 @@ npm pack --dry-run     # 查看发布包内容
 - 插件没有遥测或统计；除你主动配置并触发的 Crossref / Zotero / IMA / 模型提供方外不向外发送数据。
 - API Key 只保存在本机加密文件（Windows DPAPI），接口只返回掩码；日志不打印请求头与 Key。
 - 路径读写校验在库根 / vault 之内；JSON 接口请求体上限 2MB；外部打开文件不经过 shell。
-- 公开仓库不包含论文、个人路径或真实凭据；发布前请按 [docs/security.md](docs/security.md) 自检。
-
-## 发布
-
-本仓库的 `package.json` 已包含公开包元数据（`repository`、`homepage`、`bugs`、`author`、`exports`、`files`、`publishConfig`）。发布前：
-
-1. 更新 `CHANGELOG.md` 与版本号（`package.json`、`lib/client.js`、`cordis.patch.yml` 描述中出现的版本一致）。
-2. 运行 `npm run check` 与 `npm pack --dry-run`，确认清单只含应有文件。
-3. `npm publish` 或创建 GitHub Release 并上传 `.tgz`。
 
 ## 已知限制
 
