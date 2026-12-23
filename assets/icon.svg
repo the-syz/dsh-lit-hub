@@ -1,0 +1,80 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1C2853"/>
+      <stop offset="0.55" stop-color="#33488F"/>
+      <stop offset="1" stop-color="#2A7B84"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.8" cy="0.14" r="0.72">
+      <stop offset="0" stop-color="#93A6FF" stop-opacity="0.5"/>
+      <stop offset="0.55" stop-color="#93A6FF" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#93A6FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tealGlow" cx="0.1" cy="0.94" r="0.62">
+      <stop offset="0" stop-color="#36D3C4" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#36D3C4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shelf" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F5F8FF"/>
+      <stop offset="1" stop-color="#B7C7ED"/>
+    </linearGradient>
+    <linearGradient id="bookBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#93A7F7"/>
+      <stop offset="1" stop-color="#5A6BC6"/>
+    </linearGradient>
+    <linearGradient id="bookTeal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5AC9BF"/>
+      <stop offset="1" stop-color="#2B8080"/>
+    </linearGradient>
+    <linearGradient id="bookCoral" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F3A57C"/>
+      <stop offset="1" stop-color="#C36242"/>
+    </linearGradient>
+    <linearGradient id="star" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE8B8"/>
+      <stop offset="1" stop-color="#F0AE62"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <rect width="1024" height="1024" rx="224" fill="url(#glow)"/>
+  <rect width="1024" height="1024" rx="224" fill="url(#tealGlow)"/>
+  <rect x="16" y="16" width="992" height="992" rx="210" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="4"/>
+
+  <circle cx="210" cy="310" r="6" fill="#FFFFFF" fill-opacity="0.28"/>
+  <circle cx="842" cy="366" r="9" fill="#FFFFFF" fill-opacity="0.3"/>
+  <circle cx="884" cy="204" r="5" fill="#FFFFFF" fill-opacity="0.25"/>
+
+  <ellipse cx="512" cy="776" rx="326" ry="38" fill="#0B1330" fill-opacity="0.4"/>
+
+  <g transform="rotate(-4 300 748)">
+    <rect x="222" y="352" width="156" height="396" rx="26" fill="url(#bookBlue)"/>
+    <rect x="240" y="378" width="10" height="344" rx="5" fill="#FFFFFF" fill-opacity="0.2"/>
+    <rect x="222" y="396" width="156" height="16" fill="#FFFFFF" fill-opacity="0.14"/>
+    <rect x="222" y="694" width="156" height="16" fill="#0B1330" fill-opacity="0.12"/>
+  </g>
+
+  <g transform="rotate(5 722 748)">
+    <rect x="646" y="390" width="152" height="358" rx="26" fill="url(#bookCoral)"/>
+    <rect x="662" y="416" width="10" height="306" rx="5" fill="#FFFFFF" fill-opacity="0.22"/>
+    <rect x="646" y="432" width="152" height="16" fill="#FFFFFF" fill-opacity="0.16"/>
+    <rect x="646" y="694" width="152" height="16" fill="#0B1330" fill-opacity="0.12"/>
+  </g>
+
+  <g>
+    <rect x="402" y="282" width="220" height="466" rx="28" fill="url(#bookTeal)"/>
+    <rect x="422" y="310" width="14" height="410" rx="7" fill="#FFFFFF" fill-opacity="0.16"/>
+    <rect x="402" y="340" width="220" height="20" fill="#FFFFFF" fill-opacity="0.14"/>
+    <rect x="448" y="408" width="60" height="12" rx="6" fill="#FFFFFF" fill-opacity="0.3"/>
+    <rect x="448" y="436" width="44" height="12" rx="6" fill="#FFFFFF" fill-opacity="0.22"/>
+    <path d="M524 300H584V512L554 484L524 512V300Z" fill="#FFF4DF"/>
+    <path d="M548 322H560V454H548V322Z" fill="#E8D6B8" fill-opacity="0.55"/>
+  </g>
+
+  <rect x="164" y="744" width="696" height="40" rx="20" fill="url(#shelf)"/>
+  <rect x="192" y="750" width="640" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.7"/>
+  <rect x="192" y="770" width="640" height="8" rx="4" fill="#5E72B5" fill-opacity="0.22"/>
+
+  <path d="M760 160Q772 224 836 236Q772 248 760 312Q748 248 684 236Q748 224 760 160Z" fill="url(#star)"/>
+  <path d="M252 196Q260 234 298 242Q260 250 252 288Q244 250 206 242Q244 234 252 196Z" fill="#FFFFFF" fill-opacity="0.62"/>
+</svg>
