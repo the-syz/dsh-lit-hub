@@ -52,13 +52,14 @@
 
 ### 在 DeepSeek Harness 里安装
 
-1. 打开 DSH 的 **插件市场 / 插件** → 添加/安装 bundle：
-   - 选择本仓库目录（本地安装），或
-   - 安装打包后的 `dsh-lit-hub-1.0.0.tgz` / npm 包（发布后）。
-2. 安装后刷新界面（`Ctrl+R`）：侧栏出现 **文献库**，设置里出现 **文献库** 一节。
+1. 打开 DSH 的 **插件 → 添加插件**，以下任一方式：
+   - 输入 GitHub 地址 `https://github.com/the-syz/dsh-lit-hub`（走 pnpm 的 Git 安装，需要本机可访问 GitHub）；
+   - 选择本仓库目录（本地目录安装，适合开发联调）；
+   - 安装打包后的 `dsh-lit-hub-1.0.0.tgz`（发布后）。
+2. 安装完成后点击「立即启用」，刷新界面（`Ctrl+R`）：侧栏出现 **文献库**，设置里出现 **文献库** 一节。
 3. 首次使用：**设置 → 文献库 → 本地文献库** 选择库目录 → 预检 → 「纳入管理」。
 
-> 需要 DSH 提供 `@deepseek-ai/cordis ^4.0.2` 与 `@deepseek-ai/dsh-tools >= 0.2.0-rc.2 < 0.3.0-0`（见 `package.json` 的 `peerDependencies`），Node `^22.19.0 || >=24`。
+> 需要 DSH 提供 `@deepseek-ai/cordis ^4.0.2` 与 `@deepseek-ai/dsh-tools >=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.3.0-0`（见 `package.json` 的 `peerDependencies`），Node `^22.19.0 || >=24`。从 Git 安装的插件不显示版本区块，升级时在插件页卸载后重装，或从发现页更新。
 
 ### 从源码本地联调
 
