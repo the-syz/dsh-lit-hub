@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1 — 2026-12-24
+
+### 兼容性
+
+- `@deepseek-ai/dsh-tools` peer 依赖新增 `>=0.3.0-rc.1 <0.4.0-0` 分支，兼容 DSH 0.3.x（含 0.3.0-rc.5）；DSH 0.2.x 继续支持。
+- 适配 DSH 0.3 移除 `connection.requestRejection` 的变化：`/lit-hub` 与内置阅读器 `/paper-reader` 路由改为声明 `auth: 'required'`，0.2.x 沿用原 `connection.requestRejection` 校验，0.3 由 WebServer 前置鉴权并以 `peer` 兜底。
+- 新增 `test/dsh03-compat-test.mjs` 覆盖上述鉴权路径。
+- 版本号与 User-Agent / 客户端展示版本同步到 `1.0.1`；README 补充 Git 安装需要本机 `git`。
+
 ## 1.0.0 — 2026-12-22
 
 首个公开仓库版本。

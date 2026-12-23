@@ -2003,10 +2003,15 @@ export function registerRoutes(ctx, config) {
         const dispose = ws.register({
             kind: 'prefix',
             path: '/paper-reader',
-            handler: (req, res) => {
+            auth: 'required', // DSH 0.3: WebServer 默认 required；0.2.x 忽略该字段
+            handler: (req, res, peer) => {
                 // 认证+Host 围栏（与宿主 /api 通道同一套校验）：插件路由不在宿主 index
                 // 鉴权路径上，必须自己校验。本路由暴露 PDF 读取和会话注入，不能裸奔。
-                const rejection = connection.requestRejection(req);
+                // DSH 0.2.x 用 connection.requestRejection；0.3 移除了该 API，改由 WebServer
+                // auth:'required' 前置拦截并由 peer 兜底。
+                let rejection;
+                if (typeof connection?.requestRejection === 'function') rejection = connection.requestRejection(req);
+                else if (!peer) rejection = 401;
                 if (rejection !== undefined) {
                     json(res, rejection, { error: rejection === 401 ? 'unauthorized' : 'forbidden' });
                     return;

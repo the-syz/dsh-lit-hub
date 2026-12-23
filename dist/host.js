@@ -2407,8 +2407,13 @@ if (method === 'GET' && p === '/api/platform/issues') {
     const dispose = ws.register({
       kind: 'prefix',
       path: '/lit-hub',
-      handler: (req, res) => {
-        const rejection = connection.requestRejection(req);
+      auth: 'required', // DSH 0.3: WebServer 默认 required；0.2.x 忽略该字段
+      handler: (req, res, peer) => {
+        // DSH 0.2.x 没有服务级鉴权，由 connection.requestRejection 把关；
+        // DSH 0.3 移除了该 API，改由 WebServer auth:'required' 前置拦截，这里再兜底一次。
+        let rejection;
+        if (typeof connection?.requestRejection === 'function') rejection = connection.requestRejection(req);
+        else if (!peer) rejection = 401;
         if (rejection !== undefined) {
           json(res, rejection, { error: rejection === 401 ? 'unauthorized' : 'forbidden' });
           return;

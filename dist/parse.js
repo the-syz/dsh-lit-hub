@@ -108,7 +108,7 @@ export async function crossref(doi, fetchImpl = globalThis.fetch) {
   try {
     const url = 'https://api.crossref.org/works/' + encodeURIComponent(doi);
     const res = await fetchImpl(url, {
-      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.0.0 (mailto:noreply@example.com)' },
+      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.0.1 (mailto:noreply@example.com)' },
       signal: AbortSignal.timeout(CROSSREF_TIMEOUT),
     });
     if (!res.ok) return null;
@@ -203,7 +203,7 @@ async function crossrefSearch(query, fetchImpl = globalThis.fetch) {
   try {
     const url = 'https://api.crossref.org/works?rows=3&select=DOI,title,author,issued,container-title&query.bibliographic=' + encodeURIComponent(q);
     const res = await fetchImpl(url, {
-      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.0.0 (mailto:noreply@example.com)' },
+      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.0.1 (mailto:noreply@example.com)' },
       signal: AbortSignal.timeout(CROSSREF_TIMEOUT),
     });
     if (!res.ok) return null;

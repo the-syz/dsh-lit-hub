@@ -258,7 +258,7 @@ async function backfillFromCrossrefTitle(root, { threshold = 0.6, limitRows = 3,
     const url = 'https://api.crossref.org/works?rows=' + limitRows + '&select=DOI,title,author,issued,container-title&query.bibliographic=' + encodeURIComponent(t.title.slice(0, 200));
     let best = null;
     try {
-      const res = await fetch(url, { headers: { 'user-agent': 'dsh-lit-hub/1.0.0' }, signal: AbortSignal.timeout(15000) });
+      const res = await fetch(url, { headers: { 'user-agent': 'dsh-lit-hub/1.0.1' }, signal: AbortSignal.timeout(15000) });
       if (res.ok) {
         const body = await res.json();
         for (const it of body?.message?.items || []) {
