@@ -486,7 +486,7 @@ export function scanLibrary(root) {
 /** Preflight report shown in the setup step before a directory is adopted. */
 export function preflight(target) {
   const path = typeof target === 'string' ? target.trim() : '';
-  const report = { path, exists: false, isDir: false, writable: false, hasHub: false, topics: 0, papers: 0, missingMeta: 0, sample: [], looksLikeLibrary: false };
+  const report = { path, exists: false, isDir: false, writable: false, hasHub: false, topics: 0, papers: 0, flatPapers: 0, missingMeta: 0, sample: [], looksLikeLibrary: false };
   if (!path) return report;
   try {
     const st = statSync(path);
@@ -515,6 +515,21 @@ export function preflight(target) {
     report.papers += papers.length;
     report.missingMeta += papers.filter((p) => !p.hasMeta).length;
     for (const p of papers) if (report.sample.length < 3) report.sample.push(`${t}/${p.name}`);
+  }
+  // 还没建专题、直接平铺在根目录的 PDF 也是库里的文献：计入总数与缺 meta，
+  // 但不能当专题扫描结果，否则散装目录会显示 0 篇并被纳管校验拒绝。
+  let rootEntries = [];
+  try {
+    rootEntries = readdirSync(path, { withFileTypes: true });
+  } catch {
+    rootEntries = [];
+  }
+  for (const e of rootEntries) {
+    if (!e.isFile() || !isPaperPDF(e.name)) continue;
+    report.flatPapers += 1;
+    report.papers += 1;
+    if (!existsSync(join(path, e.name.replace(/\.pdf$/i, '.meta.json')))) report.missingMeta += 1;
+    if (report.sample.length < 3) report.sample.push(e.name);
   }
   report.looksLikeLibrary = report.papers > 0;
   return report;

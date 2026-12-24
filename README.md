@@ -180,7 +180,7 @@ dsh-lit-hub/
   docs/                 专题文档、细节图（preview.svg）与 SVG 插图（assets/）
   locale/               中英文界面名称与描述（zh.json / en.json）
   icon.svg              插件图标
-  test/                 32 个测试文件（node:test / 脚本断言）
+  test/                 33 个测试文件（node:test / 脚本断言）
   scripts/              test.mjs / check.mjs 运行脚本
   tools/                开发辅助脚本（不随包发布）
   cordis.patch.yml      DSH bundle 配置与伴读预设

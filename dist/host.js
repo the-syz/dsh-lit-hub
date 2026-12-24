@@ -232,12 +232,13 @@ function organizeBrief(root) {
   };
 }
 
-async function runOrganizeJob(root, options) {
+async function runOrganizeJob(ctx, root, options) {
   if (organizeJob.running) return { started: false, reason: '上一批还在跑' };
   organizeJob = { running: true, startedAt: Date.now(), mode: options.mode || 'flat', error: null, finishedAt: 0 };
   try {
-    const llm = ctx.get ? ctx.get('llm') : undefined;
-    const plan = await proposePlan(root, { ...options, llm: llm || null });
+    const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
+    const pick = llm ? pickModel(ctx, options) : null;
+    const plan = await proposePlan(root, { ...options, ...(pick || {}), llm: llm || null });
     organizeJob = { ...organizeJob, running: false, finishedAt: Date.now(), groups: (plan.groups || []).length, items: (plan.items || []).length };
     appendClientLog('info', 'organize plan ready groups=' + organizeJob.groups + ' items=' + organizeJob.items + ' by=' + (plan.named_by || ''));
   } catch (err) {
@@ -874,7 +875,7 @@ export function registerRoutes(ctx, config) {
         return;
       }
       if (!report.looksLikeLibrary && body.force !== true) {
-        json(res, 409, { error: '这个目录里没有找到文献（<专题>/<编号>-<标题>.pdf），可以确认后仍然纳入', report });
+        json(res, 409, { error: '这个目录里没有找到 PDF 文献，可以确认后仍然纳入', report });
         return;
       }
       writeLocalConfig({ libraryRoot: target, adoptedAt: new Date().toISOString() });
@@ -1379,7 +1380,7 @@ export function registerRoutes(ctx, config) {
       const root = resolveLibraryRoot(config);
       if (!root) { json(res, 400, { error: '还没有纳入文献库' }); return; }
       if (organizeJob.running) { json(res, 409, { error: '上一批还在跑' }); return; }
-      const started = await runOrganizeJob(root, { mode: body.mode === 'library' ? 'library' : 'flat' });
+      const started = await runOrganizeJob(ctx, root, { mode: body.mode === 'library' ? 'library' : 'flat' });
       json(res, 200, { ok: true, ...started, job: organizeJob });
       return;
     }
