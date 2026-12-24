@@ -5,6 +5,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3F9E9A.svg" alt="MIT License"></a>
     <img src="https://img.shields.io/badge/Node-%E2%89%A522.19-4B5D8F.svg" alt="Node >= 22.19">
     <img src="https://img.shields.io/badge/DeepSeek%20Harness-Plugin-6C7FD8.svg" alt="DeepSeek Harness Plugin">
+    <a href="https://www.npmjs.com/package/dsh-lit-hub"><img src="https://img.shields.io/npm/v/dsh-lit-hub.svg" alt="npm version"></a>
     <img src="https://img.shields.io/badge/version-1.0.1-D9825B.svg" alt="version 1.0.1">
   </p>
   <p><b>本地优先的论文管理工作台：收进来、理清楚、读进去、用起来。</b></p>
@@ -53,9 +54,10 @@
 ### 在 DeepSeek Harness 里安装
 
 1. 打开 DSH 的 **插件 → 添加插件**，以下任一方式：
+   - **推荐：输入 npm 包名 `dsh-lit-hub`**（从 npm registry 安装，不需要本机安装 Git）；
    - 输入 GitHub 地址 `https://github.com/the-syz/dsh-lit-hub`（走 pnpm 的 Git 安装，需要本机可访问 GitHub 且已安装 Git 并加入 PATH）；
    - 选择本仓库目录（本地目录安装，适合开发联调）；
-   - 安装打包后的 `dsh-lit-hub-1.0.1.tgz`（发布后）。
+   - 安装打包后的 `dsh-lit-hub-1.0.1.tgz`（`npm pack` 生成）。
 2. 安装完成后点击「立即启用」，刷新界面（`Ctrl+R`）：侧栏出现 **文献库**，设置里出现 **文献库** 一节。
 3. 首次使用：**设置 → 文献库 → 本地文献库** 选择库目录 → 预检 → 「纳入管理」。
 
