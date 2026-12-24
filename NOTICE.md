@@ -26,3 +26,16 @@
 ## 商标
 
 MIT 许可不授予商标权。本插件不以「论文伴读」或其作者名作为产品名称/图标，文档中的提及仅用于说明代码来源。
+
+## Third-party notices（原文）
+
+Third-party notices
+
+This package vendors the host-side code of "dsh-paper-reader"
+(https://github.com/GGboya/dsh-paper-reader) under vendor/paper-reader/,
+which is licensed under the MIT License, Copyright (c) 2026 GGboya.
+Its full license text is kept at vendor/paper-reader/LICENSE, and the list of
+copied/modified files is in vendor/paper-reader/NOTICE.md.
+
+The bundled reader also ships KaTeX (MIT) and PDF.js (Apache-2.0); their
+license headers are preserved under vendor/paper-reader/reader/vendor/.

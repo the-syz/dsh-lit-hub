@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="Illustration: a paper library page with full-text highlight, guided reading chat and sync targets">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#182A4A"/>
+      <stop offset="1" stop-color="#122238"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4F7DFF"/>
+      <stop offset="1" stop-color="#3567E8"/>
+    </linearGradient>
+    <clipPath id="frame">
+      <rect x="8" y="8" width="624" height="284" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <!-- backdrop -->
+  <rect x="8" y="8" width="624" height="284" rx="28" fill="url(#bg)"/>
+  <g clip-path="url(#frame)">
+    <circle cx="588" cy="36" r="72" fill="#2B4D7C" opacity="0.35"/>
+    <circle cx="36" cy="272" r="58" fill="#2E8C93" opacity="0.22"/>
+  </g>
+
+  <!-- reader page card -->
+  <rect x="44" y="44" width="294" height="212" rx="20" fill="#FFFFFF"/>
+  <rect x="60" y="56" width="8" height="34" rx="4" fill="#2FA39A"/>
+  <rect x="80" y="64" width="170" height="11" rx="5.5" fill="#27324A"/>
+  <rect x="80" y="82" width="112" height="6" rx="3" fill="#A7B3C7"/>
+
+  <rect x="64" y="102" width="254" height="48" rx="10" fill="#EEF4FF" stroke="#C9DCFB" stroke-width="1.5"/>
+  <rect x="78" y="114" width="72" height="6" rx="3" fill="#4F7DFF"/>
+  <rect x="78" y="128" width="220" height="5" rx="2.5" fill="#B4C6E4"/>
+  <rect x="78" y="138" width="166" height="5" rx="2.5" fill="#B4C6E4"/>
+
+  <!-- two-column text lines with a highlighted passage -->
+  <g fill="#C9D1DE">
+    <rect x="64" y="164" width="110" height="5" rx="2.5"/>
+    <rect x="64" y="174" width="96" height="5" rx="2.5"/>
+    <rect x="64" y="184" width="108" height="5" rx="2.5"/>
+    <rect x="64" y="194" width="86" height="5" rx="2.5"/>
+    <rect x="64" y="204" width="104" height="5" rx="2.5"/>
+    <rect x="64" y="214" width="78" height="5" rx="2.5"/>
+    <rect x="64" y="224" width="98" height="5" rx="2.5"/>
+    <rect x="190" y="164" width="118" height="5" rx="2.5"/>
+    <rect x="190" y="174" width="102" height="5" rx="2.5"/>
+    <rect x="190" y="184" width="112" height="5" rx="2.5"/>
+    <rect x="190" y="194" width="94" height="5" rx="2.5"/>
+    <rect x="190" y="204" width="114" height="5" rx="2.5"/>
+    <rect x="190" y="214" width="88" height="5" rx="2.5"/>
+    <rect x="190" y="224" width="104" height="5" rx="2.5"/>
+  </g>
+  <rect x="186" y="161" width="118" height="12" rx="6" fill="#FFD9A6"/>
+  <rect x="194" y="164.5" width="98" height="5" rx="2.5" fill="#B36A17"/>
+  <circle cx="303" cy="167" r="4" fill="#2FA39A"/>
+
+  <!-- magnifier over the page corner -->
+  <circle cx="314" cy="214" r="24" fill="#E7F7F5" fill-opacity="0.92" stroke="#2FA39A" stroke-width="6"/>
+  <rect x="302" y="210" width="24" height="6" rx="3" fill="#2FA39A"/>
+  <rect x="302" y="220" width="14" height="5" rx="2.5" fill="#7CC9C2"/>
+  <line x1="333" y1="233" x2="352" y2="252" stroke="#2FA39A" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- guided reading chat bubbles -->
+  <g>
+    <rect x="376" y="48" width="204" height="42" rx="15" fill="#3F6FF0"/>
+    <rect x="394" y="62" width="132" height="6" rx="3" fill="#DCE6FF"/>
+    <rect x="394" y="73" width="86" height="6" rx="3" fill="#B9CCFF"/>
+
+    <rect x="356" y="102" width="224" height="54" rx="16" fill="#FFFFFF"/>
+    <circle cx="374" cy="129" r="10" fill="#2FA39A"/>
+    <path d="M369 129 l4 4 l7 -8" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="394" y="117" width="160" height="6" rx="3" fill="#27324A"/>
+    <rect x="394" y="128" width="132" height="6" rx="3" fill="#A7B3C7"/>
+    <rect x="394" y="139" width="96" height="6" rx="3" fill="#A7B3C7"/>
+
+    <rect x="376" y="170" width="158" height="36" rx="14" fill="#E4F6F3" stroke="#B7E2DC" stroke-width="1.5"/>
+    <rect x="392" y="181" width="96" height="6" rx="3" fill="#1F8C84"/>
+    <rect x="392" y="191" width="66" height="5" rx="2.5" fill="#86C9C2"/>
+  </g>
+
+  <!-- sync destination pills -->
+  <g>
+    <rect x="356" y="228" width="66" height="24" rx="12" fill="#FFFFFF"/>
+    <circle cx="372" cy="240" r="5" fill="#3D7BF7"/>
+    <rect x="383" y="237" width="24" height="6" rx="3" fill="#8FA2C4"/>
+
+    <rect x="431" y="228" width="66" height="24" rx="12" fill="#FFFFFF"/>
+    <circle cx="447" cy="240" r="5" fill="#1FA77D"/>
+    <rect x="458" y="237" width="24" height="6" rx="3" fill="#8FA2C4"/>
+
+    <rect x="506" y="228" width="66" height="24" rx="12" fill="#FFFFFF"/>
+    <circle cx="522" cy="240" r="5" fill="#8E6CE8"/>
+    <rect x="533" y="237" width="24" height="6" rx="3" fill="#8FA2C4"/>
+  </g>
+
+  <!-- small sparkle accents -->
+  <path d="M366 34 l3.2 8.6 l8.6 3.2 l-8.6 3.2 l-3.2 8.6 l-3.2 -8.6 l-8.6 -3.2 l8.6 -3.2 z" fill="#FFD08A"/>
+  <path d="M424 26 l2 5.4 l5.4 2 l-5.4 2 l-2 5.4 l-2 -5.4 l-5.4 -2 l5.4 -2 z" fill="#8FD8D2"/>
+</svg>

@@ -23,11 +23,28 @@
 
 ## 界面与工作流
 
+### 真实界面截图
+
+以下截图由真实插件界面渲染，使用**合成示例数据**（虚构文献、账号、路径与密钥），不含任何真实文献或个人信息。
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/library.png" alt="文献库主界面：专题树、论文列表与平台同步胶囊"><br><sub><b>文献库</b>：大类与专题树、论文列表、阅读进度与平台同步胶囊</sub></td>
+    <td width="50%"><img src="assets/screenshots/inbox.png" alt="收件箱：拖入的 PDF 自动解析题名、DOI 与专题并可逐个修改"><br><sub><b>收件箱</b>：自动解析题名 / DOI / 专题，可逐个修改或跳过</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/search.png" alt="页头检索：同时显示元数据命中与带页码的正文命中"><br><sub><b>双通道检索</b>：元数据命中 + 带页码与片段的正文命中</sub></td>
+    <td width="50%"><img src="assets/screenshots/settings.png" alt="文献库设置：本地库、同步目标、全文索引与 Zotero 配置"><br><sub><b>设置</b>：本地库、同步目标、全文索引与 Zotero 配置（凭据打码）</sub></td>
+  </tr>
+</table>
+
+### 完整流程与阅读示意
+
+![文献工作流](docs/assets/workflow.svg)
+
 ![并排阅读与伴读界面示意](docs/assets/reading.svg)
 
 <p align="center"><sub>并排阅读 · 界面示意（实际界面随版本略有差异）</sub></p>
-
-![文献工作流](docs/assets/workflow.svg)
 
 ## 功能总览
 
@@ -159,13 +176,15 @@ dsh-lit-hub/
     discover.js / organize.js / retention.js / paperfetch.js  辅助能力
   lib/client.js         DSH 客户端 UI
   vendor/paper-reader/  内置阅读器与伴读工具（MIT，第三方）
-  docs/                 专题文档与 SVG 插图（docs/assets/）
+  assets/               图标（icon.svg / icon-180.png / icon-512.png）与真实界面截图（screenshots/）
+  docs/                 专题文档、细节图（preview.svg）与 SVG 插图（assets/）
   locale/               中英文界面名称与描述（zh.json / en.json）
   icon.svg              插件图标
-  test/                 31 个测试文件（node:test / 脚本断言）
+  test/                 32 个测试文件（node:test / 脚本断言）
   scripts/              test.mjs / check.mjs 运行脚本
   tools/                开发辅助脚本（不随包发布）
   cordis.patch.yml      DSH bundle 配置与伴读预设
+  screenshots.json      插件市场详情页轮播截图清单
   package.json / README.md / CHANGELOG.md / LICENSE / NOTICE.md
 ```
 
