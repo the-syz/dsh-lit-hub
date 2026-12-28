@@ -415,7 +415,10 @@ export function registerRoutes(ctx, config) {
         // 阅读器静态资源（本地 vendor 的 pdf.js 等；拒绝路径穿越）
         if (sub.startsWith('/vendor/') && req.method === 'GET') {
             const name = sub.slice('/vendor/'.length);
-            if (!/^[\w.-]+$/.test(name)) {
+            // 单段文件名，或 pdf.js 的字体资源子目录（cmaps/、standard_fonts/）；
+            // 不提供 CMap 时未嵌入中文字体的 PDF 只能显示数字和标点（中文整页缺失）。
+            const nested = /^(?:cmaps|standard_fonts|iccs)\/[\w.-]+$/.test(name);
+            if (!(nested || /^[\w.-]+$/.test(name)) || name.split('/').some((seg) => seg === '.' || seg === '..')) {
                 json(res, 400, { error: 'bad asset name' });
                 return;
             }

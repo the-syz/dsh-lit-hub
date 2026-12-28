@@ -203,6 +203,82 @@ function groupHints(items, idxs) {
   return { count: idxs.length, titles: titles.slice(0, 6), keywords: keywordCandidates(titles, { max: 8, minCount: 2 }) };
 }
 
+/** 自动生成的专题名最多保留的字数（按字符计数，中文一字算一个）。 */
+const TOPIC_NAME_MAX = 10;
+
+/** 清洗模型生成的专题名：去掉路径/标签非法字符与首尾标点，并截短到 10 个字。 */
+function shortTopicName(raw) {
+  let s = String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[\\/:*?"<>|`]/g, '')
+    .replace(/[“”‘’"']/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  s = s.replace(/^[\s\-–—_.、，,；;：:·]+|[\s\-–—_.、，,；;：:·]+$/g, '');
+  return Array.from(s).slice(0, TOPIC_NAME_MAX).join('').trim();
+}
+
+/** 模型不可用时按关键词兜底起名，同样保证 10 字以内。 */
+function heuristicGroupName(hint, index) {
+  const ks = (Array.isArray(hint?.keywords) ? hint.keywords : []).filter(Boolean);
+  const zh = ks.filter((k) => /[\u4e00-\u9fff]/.test(k));
+  const pick = zh.length ? zh : ks;
+  let name = pick[0] || '';
+  if (pick[1] && Array.from(name + '·' + pick[1]).length <= TOPIC_NAME_MAX) name = name + '·' + pick[1];
+  return shortTopicName(name) || `分组 ${index + 1}`;
+}
+
+/** 同一方案里专题名不能重复：先换本组另一个关键词，仍重复就加序号，且都不超过 10 字。 */
+function uniqueGroupName(name, hint, used) {
+  let nm = shortTopicName(name) || '分组';
+  if (used.has(nm)) {
+    const ks = (Array.isArray(hint?.keywords) ? hint.keywords : [])
+      .map((k) => shortTopicName(k))
+      .filter((k) => k && !used.has(k));
+    const zh = ks.filter((k) => /[\u4e00-\u9fff]/.test(k));
+    for (const k of (zh.length ? zh : ks)) {
+      const cand = shortTopicName(nm + '·' + k);
+      if (cand && cand !== nm && !used.has(cand)) { nm = cand; break; }
+    }
+  }
+  let n = 2;
+  while (used.has(nm)) {
+    const suffix = ' ' + n;
+    const head = Array.from(nm).slice(0, Math.max(1, TOPIC_NAME_MAX - suffix.length)).join('');
+    nm = shortTopicName(head + suffix);
+    n += 1;
+  }
+  used.add(nm);
+  return nm;
+}
+
+/** 上一次保存的方案若成员与这次聚类完全一致且是模型起的名字，直接复用。 */
+function reuseNames(root, items, clusters) {
+  const prev = readPlan(root);
+  if (!prev || prev.named_by !== 'llm' || !Array.isArray(prev.items) || !Array.isArray(prev.groups)) return null;
+  if (prev.items.length !== items.length) return null;
+  const keyOf = (it) => String(it.from || '') + '\u0000' + String(it.name || '');
+  const prevGroupOf = new Map();
+  for (const it of prev.items) prevGroupOf.set(keyOf(it), it.group);
+  const prevGroup = new Map(prev.groups.map((g) => [g.id, g]));
+  const out = new Map();
+  for (let i = 0; i < clusters.length; i += 1) {
+    const keys = clusters[i].idxs.map((idx) => keyOf(items[idx]));
+    const gid = prevGroupOf.get(keys[0]);
+    if (!gid) return null;
+    if (!keys.every((k) => prevGroupOf.get(k) === gid)) return null;
+    const old = prevGroup.get(gid);
+    if (!old || !shortTopicName(old.name)) return null;
+    if (old.count != null && Number(old.count) !== keys.length) return null;
+    out.set(i, {
+      name: old.name,
+      keywords: Array.isArray(old.keywords) ? old.keywords : [],
+      description: old.description || '',
+    });
+  }
+  return out;
+}
+
 export function readPlan(root) {
   try {
     return JSON.parse(readFileSync(organizePlanPath(root), 'utf8'));
@@ -226,7 +302,12 @@ export function discardPlan(root) {
 
 /** 出方案：聚类 →（可选）模型起名 → 关键词规则优先、聚类兜底分派。 */
 export async function proposePlan(root, options = {}) {
-  const { llm = null, provider, model, effort, mode = 'flat' } = options;
+  const { llm = null, provider, model, effort, mode = 'flat', onProgress } = options;
+  const report = (info) => {
+    if (typeof onProgress !== 'function') return;
+    try { onProgress(info); } catch { /* progress reporting is best-effort */ }
+  };
+  report({ stage: '扫描文献', percent: 4, detail: '正在读取目录与题名…' });
   const layout = detectLayout(root);
   const cfg = readTaxonomyConfig(root);
 
@@ -246,24 +327,57 @@ export async function proposePlan(root, options = {}) {
     return writePlan(root, { version: 1, mode, created_at: new Date().toISOString(), groups: [], items: [], note: '没有需要处理的文献' });
   }
 
+  report({ stage: '按主题聚类', percent: 10, detail: `正在聚类 ${items.length} 篇文献…` });
   const clusters = clusterItems(items);
   const hints = clusters.map((c) => groupHints(items, c.idxs));
+  report({ stage: '整理分组线索', percent: 20, detail: `找到 ${clusters.length} 个候选主题` });
 
   let named = null;
-  if (llm) {
+  let namingError = '';
+  let namedReused = false;
+  if (llm && typeof llm.stream === 'function') {
     try {
-      named = await nameClusters(llm, { provider, model, effort, hints });
-    } catch {
+      named = await nameClusters(llm, {
+        provider, model, effort, hints,
+        onProgress: (p) => {
+          const chars = Number(p && p.chars) || 0;
+          report({
+            stage: '模型给专题起名',
+            percent: Math.min(84, 28 + Math.floor(chars / 40)),
+            detail: `模型正在给 ${clusters.length} 个候选主题起名（第 ${(p && p.attempt) || 1} 次，已收到 ${chars} 字）`,
+          });
+        },
+      });
+      if (!(named instanceof Map) || named.size === 0) {
+        named = null;
+        namingError = '模型没有返回有效分组名';
+      }
+    } catch (err) {
       named = null;
+      namingError = err && err.message ? err.message : String(err);
+    }
+  } else {
+    namingError = llm ? 'Harness 的 llm 服务不可用' : '未传入模型服务';
+  }
+  // 模型这次没给出可用回复时，如果上一次方案（同一批成员）已经是模型起的名，
+  // 就沿用那些名字，不因为一次请求失败把整套专题名降级成关键词。
+  if (!named) {
+    report({ stage: '按规则归类', percent: 60, detail: '按关键词规则与聚类结果归类…' });
+    const prev = reuseNames(root, items, clusters);
+    if (prev) {
+      named = prev;
+      namedReused = true;
     }
   }
 
+  const usedNames = new Set();
   const groups = clusters.map((c, i) => {
     const hint = hints[i];
     const given = named?.get(i);
+    const modelName = given ? shortTopicName(given.name) : '';
     return {
       id: `g${i + 1}`,
-      name: given?.name || `分组 ${i + 1}`,
+      name: uniqueGroupName(modelName || heuristicGroupName(hint, i), hint, usedNames),
       keywords: (given?.keywords?.length ? given.keywords : hint.keywords).slice(0, 8),
       description: given?.description || hint.titles[0] || '',
       members: c.idxs,
@@ -273,6 +387,7 @@ export async function proposePlan(root, options = {}) {
   const clusterOf = new Map();
   groups.forEach((g) => g.members.forEach((idx) => clusterOf.set(idx, g.id)));
   const known = cfg.categories.flatMap((c) => c.topics);
+  report({ stage: '写入分类方案', percent: 95, detail: `正在生成 ${groups.length} 个专题 · ${items.length} 篇文献的方案…` });
   const planItems = items.map((it, idx) => {
     const text = [it.title, it.venue].filter(Boolean).join(' | ');
     const hit = classify(text, cfg);
@@ -289,50 +404,162 @@ export async function proposePlan(root, options = {}) {
     groups: groups.map((g) => ({ id: g.id, name: g.name, keywords: g.keywords, description: g.description, count: g.members.length })),
     items: planItems,
     named_by: named ? 'llm' : 'heuristic',
+    naming_error: namingError || undefined,
+    reused_names: namedReused || undefined,
   });
 }
 
-async function nameClusters(llm, { provider, model, effort, hints }) {
-  const sys = 'You group academic papers into research topics. Reply with JSON only.';
-  const lines = hints
-    .map((h, i) => `#${i + 1} (${h.count} papers)\n${h.titles.map((t) => `- ${t}`).join('\n')}\ncandidate keywords: ${h.keywords.join(', ')}`)
-    .join('\n\n');
-  const user = `Clusters of paper titles from one researcher's library:\n\n${lines}\n\n`
-    + 'For each cluster give a short Chinese topic name (4-14 chars) a Chinese researcher would use, '
-    + 'and 3-8 keywords (mixed Chinese/English, lowercase). '
-    + 'Return JSON: {"groups":[{"index":1,"name":"...","keywords":["..."],"description":"..."}]}';
-  const opts = {
-    messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
-    system: sys,
-    temperature: 0.2,
-    maxTokens: 1200,
-    purpose: 'lit-hub-organize',
-  };
-  if (provider) opts.provider = provider;
-  if (model) opts.model = model;
-  if (effort) opts.reasoningEffort = effort;
-
-  let text = '';
-  for await (const chunk of llm.stream(opts)) {
-    if (chunk.type === 'text-delta' && chunk.text) text += chunk.text;
-    else if (chunk.type === 'block-end' && chunk.block?.type === 'text' && chunk.block.text) text += chunk.block.text;
-    else if (chunk.type === 'finish' && chunk.reason?.kind === 'error') throw new Error(chunk.reason.failure?.message || 'llm error');
+/** 从 start 处的 `{` 找到配对的 `}`（跳过字符串里的括号与转义）；文本被截断时返回 -1。 */
+function balancedEnd(s, start) {
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
   }
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('no json');
-  const parsed = JSON.parse(text.slice(start, end + 1));
+  return -1;
+}
+
+/**
+ * 从模型回复里取 groups 数组：
+ *  1) 优先找完整、可解析的 JSON 对象（容忍前后夹带说明文字 / 代码块）；
+ *  2) 回复被截断或某处坏掉时，逐个抠出 groups 数组里已经完整的组对象，其余组走兜底命名。
+ */
+function groupsFromReply(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) throw new Error('no json');
+  for (let i = raw.indexOf('{'); i >= 0; i = raw.indexOf('{', i + 1)) {
+    const end = balancedEnd(raw, i);
+    if (end < 0) break;
+    try {
+      const obj = JSON.parse(raw.slice(i, end + 1));
+      if (obj && Array.isArray(obj.groups)) return obj.groups;
+    } catch {
+      /* 继续找下一个起始括号 */
+    }
+  }
+  const head = raw.search(/"?groups"?\s*:/);
+  const open = head >= 0 ? raw.indexOf('[', head) : -1;
+  if (open < 0) throw new Error('no json');
+  const partial = [];
+  let p = open + 1;
+  let closed = false;
+  while (p < raw.length) {
+    while (p < raw.length && /[\s,]/.test(raw[p])) p += 1;
+    if (p >= raw.length || raw[p] === ']') break;
+    if (raw[p] !== '{') break;
+    const end = balancedEnd(raw, p);
+    if (end < 0) break;
+    try {
+      const g = JSON.parse(raw.slice(p, end + 1));
+      if (g && typeof g === 'object') partial.push(g);
+    } catch {
+      break;
+    }
+    p = end + 1;
+    while (p < raw.length && /\s/.test(raw[p])) p += 1;
+    if (raw[p] === ']') { closed = true; break; }
+    if (raw[p] === ',') p += 1;
+  }
+  if (!partial.length) {
+    throw new Error(closed ? 'no groups' : '截断，未得到完整分组');
+  }
+  return partial;
+}
+
+function nameMapFromGroups(groups) {
   const out = new Map();
-  for (const g of parsed.groups ?? []) {
-    const idx = Number(g.index);
-    if (!Number.isFinite(idx)) continue;
+  for (const g of groups) {
+    const idx = Number(g && g.index);
+    if (!Number.isFinite(idx) || idx < 1) continue;
+    const name = shortTopicName(g.name);
+    if (!name) continue;
     out.set(idx - 1, {
-      name: String(g.name ?? '').trim().slice(0, 20),
+      name,
       keywords: (Array.isArray(g.keywords) ? g.keywords : []).map((k) => String(k).trim().toLowerCase()).filter(Boolean).slice(0, 8),
       description: String(g.description ?? '').slice(0, 120),
     });
   }
   return out;
+}
+
+async function nameClusters(llm, { provider, model, effort, hints, onProgress }) {
+  const sys = 'You name research-topic clusters of academic papers. Reply with a single complete JSON object only, no markdown fence, no commentary.';
+  const lines = hints
+    .map((h, i) => `#${i + 1} (${h.count} papers)\n${h.titles.map((t) => `- ${t}`).join('\n')}\ncandidate keywords: ${h.keywords.join(', ')}`)
+    .join('\n\n');
+  const user = `Clusters of paper titles from one researcher's library:\n\n${lines}\n\n`
+    + `There are exactly ${hints.length} clusters (#1..#${hints.length}). For EACH cluster give:
+- name: a short, specific Chinese topic name (4-10 Chinese characters, never more than 10), distinct for every cluster; no generic words like "研究" or "论文". 
+- keywords: 3-6 topic keywords (you may mix Chinese/English, lowercase).
+- description: one short phrase in Chinese.
+Keep the whole reply compact so it is never cut off. Output JSON only, exactly in this shape:
+{"groups":[{"index":1,"name":"...","keywords":["..."],"description":"..."}]}`;
+  const opts = {
+    messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+    system: sys,
+    temperature: 0.2,
+    maxTokens: 3600,
+  };
+  if (provider) opts.provider = provider;
+  if (model) opts.model = model;
+  if (effort) opts.reasoningEffort = effort;
+
+  let lastError = null;
+  let partial = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let text = '';
+    let failure = null;
+    let lastReported = 0;
+    const emitProgress = (force = false) => {
+      if (typeof onProgress !== 'function') return;
+      if (!force && text.length - lastReported < 60) return;
+      lastReported = text.length;
+      try { onProgress({ attempt, chars: text.length }); } catch { /* best-effort */ }
+    };
+    emitProgress(true);
+    try {
+      for await (const chunk of llm.stream(opts)) {
+        if (!chunk || typeof chunk !== 'object') continue;
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
+        // block-end 携带的是整段完整文本；已收到 text-delta 时不能再追加一遍，否则 JSON 会被拼成两份。
+        else if (chunk.type === 'block-end' && chunk.block?.type === 'text' && !text) text = String(chunk.block.text || '');
+        else if (chunk.type === 'finish' && chunk.reason?.kind === 'error') failure = chunk.reason.failure || {};
+        emitProgress();
+      }
+    } catch (err) {
+      failure = { message: err && err.message ? err.message : String(err) };
+    }
+    if (failure) {
+      lastError = new Error(failure.message || failure.code || 'llm error');
+      continue;
+    }
+    try {
+      const map = nameMapFromGroups(groupsFromReply(text));
+      if (!map.size) throw new Error('没有可用的分组名');
+      if (map.size >= hints.length) return map;
+      // 只捞到部分组：先留作兜底，再重试一次拿完整名单
+      if (!partial || map.size > partial.size) partial = map;
+      lastError = new Error(`模型起名回复不完整（第 ${attempt} 次，只得到 ${map.size}/${hints.length} 组，${text.length} 字符）`);
+      continue;
+    } catch (err) {
+      lastError = new Error(`模型起名回复不可用（第 ${attempt} 次，${text.length} 字符）：${err && err.message ? err.message : err}`);
+    }
+  }
+  if (partial) return partial;
+  throw lastError || new Error('模型没有返回有效分组名');
 }
 
 function uniqueName(dir, stem, ext) {

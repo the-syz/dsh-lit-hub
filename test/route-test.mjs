@@ -73,6 +73,7 @@ const steps = [
   ['GET', '/api/organize/job'],
   ['GET', '/api/organize/plan'],
   ['GET', '/api/library/meta-plan'],
+  ['GET', '/api/library/meta-issues'],
   ['POST', '/api/library/meta-skip', { topic: '换热器设计', name: '1-a.pdf', skip: true }],
   ['POST', '/api/library/meta-fields', { topic: '换热器设计', name: '1-a.pdf', fields: { authors: '张三, 李四', year: '2020' } }],
   ['POST', '/api/library/meta-skip-group', { group: 'nonpaper' }],
@@ -131,6 +132,7 @@ const steps = [
   ['POST', '/api/obsidian/open', { topic: '换热器设计', name: '1-a.pdf' }],
   ['GET', '/api/platform/issues?platform=obsidian'],
   ['GET', '/api/fulltext/status'],
+  ['GET', '/api/fulltext/issues'],
   ['GET', '/api/search/fulltext?q=test'],
   ['POST', '/api/fulltext/build', { force: true }],
   ['GET', '/api/settings/endnote'],
@@ -178,5 +180,4 @@ for (const [m, p, b] of steps) {
       : body;
   console.log(m, p, '→', r.status, JSON.stringify(brief).slice(0, 300));
 }
-
 

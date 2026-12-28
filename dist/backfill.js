@@ -144,7 +144,7 @@ async function fetchZoteroItems(keys) {
   return out;
 }
 
-async function backfillFromZotero(root, { onProgress } = {}) {
+async function backfillFromZotero(root, { onProgress, wait } = {}) {
   const targets = [];
   for (const { topic, p } of eachPaper(root)) {
     const meta = readMeta(root, topic, p.name);
@@ -161,6 +161,7 @@ async function backfillFromZotero(root, { onProgress } = {}) {
   const fields = {};
   const skipped = [];
   for (const t of targets) {
+    if (wait) await wait();
     const data = items.get(t.key);
     if (!data) { skipped.push({ ...t, reason: 'Zotero 里取不到这条' }); continue; }
     const { meta, filled } = mergeFields(t.meta, zoteroToFields(data), 'zotero');
@@ -176,7 +177,7 @@ async function backfillFromZotero(root, { onProgress } = {}) {
 }
 
 // ── 第 2 档：本地 PDF 抽 DOI → Crossref ───────────────────────────────
-async function backfillFromPdfDoi(root, { onProgress } = {}) {
+async function backfillFromPdfDoi(root, { onProgress, wait } = {}) {
   const targets = [];
   for (const { topic, p } of eachPaper(root)) {
     const meta = readMeta(root, topic, p.name);
@@ -187,6 +188,7 @@ async function backfillFromPdfDoi(root, { onProgress } = {}) {
   let tried = 0;
   const reasons = {};
   for (const t of targets) {
+    if (wait) await wait();
     tried += 1;
     const file = join(root, t.topic, t.name);
     const text = await extractText(file, 2);
@@ -243,7 +245,7 @@ export function titleScore(query, title) {
   return (hit / A.size + hit / B.size) / 2;
 }
 
-async function backfillFromCrossrefTitle(root, { threshold = 0.6, limitRows = 3, onProgress } = {}) {
+async function backfillFromCrossrefTitle(root, { threshold = 0.6, limitRows = 3, onProgress, wait } = {}) {
   const targets = [];
   for (const { topic, p } of eachPaper(root)) {
     const meta = readMeta(root, topic, p.name);
@@ -255,6 +257,7 @@ async function backfillFromCrossrefTitle(root, { threshold = 0.6, limitRows = 3,
   let updated = 0;
   const review = [];
   for (const t of targets) {
+    if (wait) await wait();
     const url = 'https://api.crossref.org/works?rows=' + limitRows + '&select=DOI,title,author,issued,container-title&query.bibliographic=' + encodeURIComponent(t.title.slice(0, 200));
     let best = null;
     try {
@@ -291,12 +294,12 @@ async function backfillFromCrossrefTitle(root, { threshold = 0.6, limitRows = 3,
 }
 
 /** 一次跑完三档；stage 可指定 'zotero' | 'pdf' | 'crossref' | 'all' */
-export async function runBackfill(root, { stage = 'all', onProgress, backup = true } = {}) {
+export async function runBackfill(root, { stage = 'all', onProgress, backup = true, wait } = {}) {
   const before = backup ? backupMetas(root) : null;
   const out = { backup: before, stages: [] };
-  if (stage === 'all' || stage === 'zotero') out.stages.push(await backfillFromZotero(root, { onProgress }));
-  if (stage === 'all' || stage === 'pdf') out.stages.push(await backfillFromPdfDoi(root, { onProgress }));
-  if (stage === 'all' || stage === 'crossref') out.stages.push(await backfillFromCrossrefTitle(root, { onProgress }));
+  if (stage === 'all' || stage === 'zotero') out.stages.push(await backfillFromZotero(root, { onProgress, wait }));
+  if (stage === 'all' || stage === 'pdf') out.stages.push(await backfillFromPdfDoi(root, { onProgress, wait }));
+  if (stage === 'all' || stage === 'crossref') out.stages.push(await backfillFromCrossrefTitle(root, { onProgress, wait }));
   let need = 0;
   for (const { topic, p } of eachPaper(root)) {
     const m = readMeta(root, topic, p.name);

@@ -2,8 +2,36 @@
 
 ## Unreleased
 
+### 新增
+
+- 状态浮层与逐篇清单统一折叠逻辑：新增通用 `FoldSection`（`lib/client.js`），平台状态、元数据状态、全文索引状态、逐篇索引管理、逐篇元数据清单与逐篇同步管理都按组折叠 / 展开；「已跳过 / 已标记不用补 / 已同步」默认折叠，未处理成功的组默认展开，标题行显示数量与批量操作，逐篇同步 / 提取 / 重新解析 / 恢复 / 跳过等按钮只在展开后的行内显示。元数据状态浮层现在也会列出已跳过文献（`GET /api/library/meta-issues` 新增 `skipped` 字段，不改原计数口径），可逐篇或批量恢复；索引状态浮层与逐篇索引管理支持逐篇重新解析 / 建立。所有状态浮层与弹窗改为内容区独立滚动、底部操作区（补齐 / 全部处理 / 重新检查 / 关闭等）始终固定在底部可见。
+- 设置内的逐篇管理与加载进度条：索引与检索页新增「逐篇索引管理…」二级弹窗（列出全部未收录 / 未建索引文献，支持逐篇「重新解析 / 建立」、补齐 / 重建 / 暂停 / 继续，并显示进度条与上次结果）；同步与导出页的 Zotero / IMA / Obsidian 各自新增「逐篇同步管理…」二级弹窗（全部 / 待处理筛选，逐篇同步或写入、跳过 / 恢复、批量同步剩余，轮询任务进度并显示上次同步结果）；元数据补齐、OCR 解析、AI 补齐、建库向导的分类任务与内置阅读器打开 PDF 时均有进度条，建库向导从 `/api/organize/job` 读取阶段与百分比。新增逐篇重试接口 `POST /api/fulltext/reindex-one`；`runOrganizeJob` 的 `organizeJob.progress` 记录「选择模型 / 扫描文献 / … / 完成」阶段，`/api/fulltext/build` 与 `/api/library/backfill-job` 等轮询任务在前端显示实时进度。
+- 状态卡片（首页总览）保持精简不变；更细的逐篇操作与全部索引/同步设置集中放在「设置」里，避免出现外面能操作、设置里找不到入口的情况。
+- 新增 MinerU 免 Token 轻量解析（`dist/mineru-light.js`）：调用 `mineru.net` 官方 Agent 接口（`/api/v1/agent/parse/file`，无需登录或 API Key）。「设置 → 阅读与伴读 → 扫描件解析」新增「MinerU 轻量解析（免 Token）」选项，开关写入 `local.json` 的 `mineruLight.enabled`（阅读器自身 MinerU 配置保持 off）。超过 10MB 或 20 页的 PDF 用 `pdf-lib` 保序按页 / 体积切块（单页超 10MB 报错），分块串行提交；429 / 5xx / 网络错误退避重试，轮询超时与错误码映射为中文提示。各块 Markdown 顺序合并为 `.mineru.md`，纯文本写入 `.txt`，页码偏移与分块信息写入 `.pages.json` / `.mineru-light.json`；再次解析命中缓存不重复上传，`force` 可重跑。
+- 全文索引与元数据 OCR 接入轻量解析：本地抽不出文字时，开启轻量开关会自动识别并写入索引（来源 `mineru-light`）；`buildFulltextIndex` 不再复用空的旧提取记录，打开开关后点「补齐索引」即可自动重试之前未收录的扫描件；`backfillPlan` 的 OCR 提示与 `/api/fulltext/issues` 的引导按开关显示，状态总览的索引任务详情与索引清单显示「轻量解析第 N/M 块 · 状态」。新增 `test/mineru-light-test.mjs`（54 项断言：切片、本地 HTTP mock、缓存、索引回退、设置接口往返）。
+- 状态总览「元数据」「全文索引」卡片新增「查看」清单浮层（`GET /api/library/meta-issues`、`GET /api/fulltext/issues`）：元数据按「还没建基础记录 / 缺作者年份 / 扫描件待识别」分组，显示本次能否一键补齐；索引按「未收录（附可读失败原因）/ 还没建索引」分组，浮层内可直接「补齐索引 / 重建索引 / 索引设置」，`GET /api/fulltext/issues` 兼作详细索引状态接口。新增 `test/issues-test.mjs`。
+- 设置页重排为 6 个页签：文献库 / 元数据与分类 / 索引与检索 / 同步与导出 / 阅读与伴读 / 帮助与说明（`LitHubSettings` 左侧导航、支持 `initialTab`）。新增「索引与检索」页：启用全文索引开关、索引状态与建立 / 重建、术语表维护、语义检索（端点 / 模型 / API Key，`EmbedSettings`）与「发现本机服务」；索引关闭时说明影响并隐藏索引面板与语义检索设置。「同步与导出」只保留同步目标、各平台凭据与引用导出；「阅读与伴读」只留翻译与 MinerU，并提示语义检索已移到索引页；总览浮层里的「索引设置」直接跳到本页。新增 `test/settings-ui-test.mjs`。
+- 统一状态层（`dist/status.js`）：按既有事实派生每篇的元数据（完整/缺/不全/已跳过）、全文索引（已建/排队中/未收录/未建）状态和全库各平台进度，`/api/state` 增加逐篇 `metaState` / `indexState` / `readState` 与全库 `statusSummary`，不污染元数据文件；索引失败原因（扫描件/加密/无文件等）转为可读说明。阅读进度仍逐篇保留在 `readState`，但全库 `statusSummary` 不再计数未读 / 在读 / 已读完 / 已检验。
+- 首页状态总览：文献库首页顶部显示元数据、全文索引及 Zotero / IMA / Obsidian 的进度条与数字，可「收起 / 展开」（记忆在 localStorage `lit-hub.ovCollapsed`，收起时只留一行摘要）。**收起时用颜色显示整体状态**：最前面一枚圆点是全库整体状态（红=有失败 / 未收录，蓝=有任务正在进行，黄=还有待补 / 待同步 / 待决定，灰=有项还没开始或已跳过，绿=全部办妥），后面每个分项（元数据、索引、各已启用平台、进行中任务）各带彩色圆点且文字同色，分项颜色反映该项自身状态（如索引有失败为红、有未建为黄，平台有失败为红、有待同步为黄、全部完成为绿）。元数据格子提供「建立 / 补齐」按钮（`POST /api/library/build-meta`：建最小 meta → 规则补齐 → 当前模型 AI 补齐），索引格子提供「建立 / 补齐」按钮（`POST /api/fulltext/build`，只补未建，已建不重抽）；Zotero 有待同步 / 失败时可「同步」、IMA 有待上传 / 失败时可「上传」、Obsidian 可「写入」重建笔记，已启用的平台还有「查看」进入待处理清单。运行中的全文索引、元数据、手动 Zotero 同步与 IMA 上传任务显示进度；全文索引与元数据任务可「暂停 / 继续」。
+- 文献列表每行改为无交互的彩色圆点：元数据、全文索引、已启用的平台（Zotero / IMA / Obsidian）各一枚，不显示阅读计数；悬停浮层已去掉，点行尾「⋯」或右键直接在菜单里列出每项的文字状态（如「Zotero 已关联 / 未关联」），原操作项与「查看详细状态」保留。设置里新增可折叠的「状态与操作说明」卡片，放颜色图例、圆点顺序、各按钮含义和任务说明，并新增 `test/status-ui-test.mjs`。
+- 新增 `POST /api/library/build-meta` 一键「建立元数据」后台任务（`runBuildMetaJob`，与手工补齐共用 `backfillJob` 进度与暂停），以及 `test/build-meta-test.mjs`（14 项断言）。
+- 新增 `POST /api/jobs/pause`（`{id:'fulltext'|'meta', paused:boolean}`）与 `test/status-jobs-test.mjs`（38 项断言）。
+- 修复 `/api/library/clean-orphans` 与 `/api/library/backfill-metas` 路由把 `root` 当函数调用（`root()`）导致请求报错的问题。
+
+### 变更
+
+- 设置页全面改为自动应用，移除所有「保存更改 / 保存设置」类按钮：新增通用 `useAutoApply` hook（开关 / 下拉 / 按钮立即提交，文本输入 500–900ms 防抖；连续改动走 Promise 链串行落盘，卸载时补发未提交改动；签名比对避免首屏回写）。覆盖分类映射（`TaxonomySettings`）、Obsidian（`ObsidianSettings`）、语义检索（`EmbedSettings`，仍保留独立「清除」按钮）、EndNote（`EndNoteSettings`，加载已存路径）、元数据逐篇手工表单（`MetaManualForm`，标题中不再有「保存」按钮）、翻译与 MinerU 解析（`ReaderSettings`，本地 / 云端地址与 Key 分开维护，切换方式立即提交，成功后更新输入基线避免再次切回时丢地址）、IMA（`ImaSettings`）与 Zotero（`ZoteroSettings`）；应用成功 / 失败状态就地显示，密钥输入框占位改为「已设置，留空不改」。
+- 配合自动应用的接口行为：`POST /api/reader-settings` 的翻译配置允许显式提交空的端点 / 模型以停用自定义端点，留空 API Key 沿用已保存的值；语义检索的端点 / 模型提交空字符串会清空对应字段，全部清空则删除配置文件（密钥同样留空保持）；`POST /api/taxonomy` 允许保留暂无专题的大类，避免自动保存时被过滤。新增 `test/auto-apply-test.mjs`（用最小 React hooks 运行时实测防抖、立即应用、未加载不提交、串行落盘与卸载补发），更新 `test/settings-ui-test.mjs` 断言无保存类按钮并检查各设置组件接入自动应用。
+
 ### 修复
 
+- 补齐索引被当成全库重建：`buildFulltextIndex` 现在区分 `build`（首次）/ `fill`（补齐）/ `rebuild`（全量重抽）/ `retry`（单篇重试）。补齐只把新增、PDF 变化（SHA256）或上次失败（且允许重试）的篇目作为候选，读取已有文字缓存直接复用，候选进度用 `total = 本次候选数`，完成后 `total` 恢复为全库篇数；`refreshFulltextIfBuilt` 自动刷新不再反复重试已知失败篇目，手动补齐才重试，`force:true` 或「重建索引」才全量重抽。索引 UI 拆分为「补齐索引」（`build(false)`）与「重建索引」（`build(true)`），状态浮层、逐篇索引弹窗与设置页都显示当前阶段（正在补齐 / 重新解析 / 重建 / 建立）与候选进度；轻量解析未开启且仍有扫描件未收录时，设置页和索引清单明确提示先去「扫描件解析」开启再补齐。新增 `test/fulltext-fill-test.mjs`（增量补齐、缓存复用、内容变化、失败重试与自动刷新）并扩展 `mineru-light-test.mjs` / `settings-ui-test.mjs`。
+- 全文索引进度浮层在重建/补齐完成后仍一直显示「已开始建立索引…」、看起来像卡住：改为在 `building` 为真期间显示当前进度，轮询到 `building:false` 后清除旧提示并显示「索引处理完成：已收录 X 篇，Y 篇仍未收录」。`LocalIndexPanel` 与全新的「逐篇索引管理」弹窗统一使用任务状态驱动轮询；如果扫描件没有文字层且未开启 MinerU 轻量解析，它们会留在「未收录」并附可读原因和开启入口，不会假装成功。
+- 逐篇重新解析：`POST /api/fulltext/reindex-one` 只重抽指定文献，其它文献沿用旧缓存；已完成/失败的文献后可再次单篇重试，无需整库重建。内置阅读器在 PDF 载入阶段显示进度条，载入完成后淡出。
+- ⋯ 菜单偶发把外部同步状态显示成 `[object Object]`（Zotero）或误显示为「待决定」（IMA）：列表接口返回状态字符串，而单篇详情接口返回原始同步对象（含 `status` / `decided_at` / `reason` / `error`），菜单拿到详情后对象覆盖了字符串。现在 `syncInfo` / `paperStatusItems` 统一取对象里的 `status` 字符串并按 `decided_at` 判断是否已跳过，菜单、详情与圆点颜色保持一致；详情视图需要的原始 `reason` / `error` 仍保留。新增 `test/status-ui-test.mjs` 断言覆盖对象状态、折叠颜色与整体状态优先级，并在设置「状态与操作说明」补充折叠颜色说明。
+- 阅读器显示不了中文 PDF：内置 pdf.js 现在会传入 `cMapUrl`、`cMapPacked`、`standardFontDataUrl` 与 `iccUrl`，并把同版本（pdfjs-dist@6.3.289）的 CMap（168 个 .bcmap，另附 LICENSE）、标准字体（Foxit/Liberation）与 ICC 配置打包进 `reader/vendor/`；未嵌入中文字体、使用 GBK-EUC-H / UniGB-UCS2-H 映射的 PDF 之前只显示数字和标点，现在正文可完整显示并参与查找。补上 qcms_bg.wasm 以启用 ICC 色彩；`/paper-reader/vendor/` 静态路由允许 `cmaps/`、`standard_fonts/`、`iccs/` 子目录并仍拒绝路径穿越。新增 `test/reader-font-assets-test.mjs`。
+- 建库向导重新生成时整版专题名降级为关键词命名（`named_by: heuristic` / `naming_error: no json`）：起名调用改为使用模型声明里的最低推理档（避免思考吃掉输出额度），`maxTokens` 提到 3600，最多重试一次；回复被截断时逐个抠出已完整的组对象，先保留部分模型名、其余再兜底；模型给出的重复专题名自动去重且保持 10 字以内，关键词兜底名不再重名；若上次方案是模型命名且成员完全一致，这次模型失败也不会覆盖旧名，而是沿用旧名并记录 `reused_names` 与失败原因。
+- 建库向导模型起名：`nameClusters` 在 `text-delta` 之后不再重复追加 `block-end` 的完整文本（避免 JSON 被拼成两份而静默回退到占位名「分组 N」）；模型名清洗并截短到 10 个字以内，关键词兜底名同样不超过 10 字；方案记录 `naming_error` 并在客户端日志可见；提示语改为「关键词命名」不再误称「按关键词起名」；新增 `test/organize-naming-test.mjs`。
 - 散装（根目录平铺）PDF 文件夹：预检现在统计根目录 PDF（`flatPapers`，计入 `papers` / `missingMeta`），并允许直接纳入管理，不再误报「0 篇文献」而只能强制纳入。
 - 建库向导「让模型给分类方案」修复 `runOrganizeJob` 引用未定义 `ctx` 导致任务失败的问题；模型选择改走 `pickModel(ctx)`，生成失败时把真实错误显示在向导里。
 - 预检结果显示散装篇数和「纳入后自动进入建库向导」提示；文献库页头在还有根目录散装 PDF 时显示「待整理 N 篇」。

@@ -25,6 +25,7 @@ const React = {
   },
   useCallback: (f) => f,
   useMemo: (f) => f(),
+  useRef: (v) => ({ current: v }),
   Component: class {
     constructor(props) { this.props = props; this.state = {} }
     setState(patch) { Object.assign(this.state, typeof patch === 'function' ? patch(this.state) : patch) }
@@ -98,6 +99,9 @@ const cases = [
   ["ZoteroSettings", () => C.ZoteroSettings({})],
   ['ImaSettings', () => C.ImaSettings({})],
   ['ImaSettings (categories)', () => C.ImaSettings({ categories: ['传热', '机器学习', '其他'], onSynced: () => {} })],
+  ['SyncManageModal (Zotero)', () => C.SyncManageModal({ platform: 'zotero', onClose() {}, onChanged() {} })],
+  ['SyncManageModal (IMA)', () => C.SyncManageModal({ platform: 'ima', onClose() {}, onChanged() {} })],
+  ['SyncManageModal (Obsidian)', () => C.SyncManageModal({ platform: 'obsidian', onClose() {}, onChanged() {} })],
   ['SearchPanel', () => C.SearchPanel({
     query: 'wilson',
     loading: false,
@@ -127,6 +131,11 @@ const cases = [
     onBuildFt() {}, onOpen() {}, onOpenPage() {}, onClear() {},
   })],
   ['LocalIndexPanel', () => C.LocalIndexPanel()],
+  ['MetaIssuesPanel', () => C.MetaIssuesPanel({ x: 20, y: 20, total: 4, counts: { ok: 1, missing: 1, incomplete: 1, skipped: 1 }, onClose() {}, onChanged() {}, onOpenList() {} })],
+  ['IndexIssuesPanel', () => C.IndexIssuesPanel({ x: 20, y: 20, total: 4, onClose() {}, onChanged() {}, onOpenSettings() {} })],
+  ['IndexSettings', () => C.IndexSettings({ state: ready, onSaved() {} })],
+  ['IndexSettings (关闭)', () => C.IndexSettings({ state: { ...ready, platformState: { ...ready.platformState, index: false } }, onSaved() {} })],
+  ['EmbedSettings', () => C.EmbedSettings({ onSaved() {} })],
   ['ToolsSettings', () => C.ToolsSettings({ state: ready, onSaved() {}, onJump() {}, categories: ['传热'] })],
   ['StorageCard', () => C.StorageCard({})],
   ['OnboardingWizard', () => C.OnboardingWizard({ state: { organize: { needsOrganize: true, needsInit: true, hasTopics: false, flatCount: 3, dirs: [] } }, onClose() {}, onDone() {} })],
@@ -139,6 +148,29 @@ const cases = [
   })],
   ['SettingsModal', () => C.SettingsModal({ uiWorkspace: {}, layout: { selectPanel() {} }, onClose() {} })],
   ['PaperMenu', () => C.PaperMenu({ paper: ready.library.topics[0].papers[0], topic: '换热器设计与强化传热', topics: ['换热器设计与强化传热', '污垢与结垢'], onClose() {}, onChanged() {} })],
+  ['PaperMenu (带状态)', () => C.PaperMenu({ paper: { ...ready.library.topics[0].papers[0], metaState: { state: 'ok', detail: '元数据完整' }, indexState: { state: 'indexed' } }, state: { ...ready, enabledPlatforms: [{ id: 'zotero' }, { id: 'ima' }, { id: 'obsidian' }] }, topic: '换热器设计与强化传热', topics: ['换热器设计与强化传热'], onClose() {}, onChanged() {} })],
+  ['StatusOverview', () => C.StatusOverview({
+    lib: {
+      state: {
+        ...ready,
+        enabledPlatforms: [{ id: 'zotero' }, { id: 'ima' }, { id: 'obsidian' }],
+        jobs: [{ id: 'fulltext', kind: 'pauseable', label: '全文索引', detail: '已处理 3/10 篇' }],
+        statusSummary: {
+          total: 2,
+          meta: { total: 2, ok: 1, missing: 1, incomplete: 0, skipped: 0 },
+          index: { total: 2, built: true, indexed: 1, failed: 0, todo: 1 },
+          platforms: {
+            zotero: { done: 1, ok: 1, failed: 0, pending: 1, decided: 0, duplicate: 0, skipped: 0 },
+            ima: { done: 0, ok: 0, failed: 1, pending: 1, decided: 0, duplicate: 0, skipped: 0 },
+            obsidian: { done: 2, ok: 2, failed: 0, pending: 0, decided: 0, duplicate: 0, skipped: 0 },
+          },
+        },
+      },
+      refresh: async () => {},
+    },
+    onOpenPlatform() {},
+  })],
+  ['StatusDots', () => C.StatusDots({ title: 'a', items: C.paperStatusItems({ enabledPlatforms: [{ id: 'zotero' }] }, { metaState: { state: 'ok' }, indexState: { state: 'none' }, zotero: 'verified' }) })],
   ['ReaderView', () => { const v = C.ReaderView({ reader: { topic: '换热器设计与强化传热', name: '296-Dynamics of vapor bubbles and boiling heat transfer', title: 'Dynamics of vapor bubbles', no: '296' }, onClose() {} }); if (!v) throw new Error('no vnode'); return v }],
   ['ReaderSettings', () => C.ReaderSettings({ layout: { openRightbar() {}, closeRightbar() {} } })],
   ['CiteExport', () => C.CiteExport({ state: ready, onDone() {} })],

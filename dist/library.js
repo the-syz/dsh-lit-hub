@@ -236,6 +236,9 @@ export function listPapers(root, topic) {
       /* ignore */
     }
     const meta = readMeta(root, topic, e.name);
+    const identity = meta?.identity || {};
+    const metaSkipped = !!identity.meta_skip;
+    const metaMissing = meta ? (!metaSkipped && (!(Array.isArray(identity.authors) && identity.authors.length) || !identity.year)) : true;
     papers.push({
       name: e.name,
       stem: e.name.replace(/\.pdf$/i, ''),
@@ -243,6 +246,8 @@ export function listPapers(root, topic) {
       title: meta?.identity?.title || title,
       size,
       hasMeta: !!meta,
+      metaSkipped,
+      metaMissing,
       category: meta?.archive?.category ?? null,
       addedAt: meta?.archive?.added_at || null,
       source: meta?.provenance?.source || null,

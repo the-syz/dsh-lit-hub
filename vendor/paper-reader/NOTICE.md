@@ -24,7 +24,7 @@
 
 ## 3. 本包改了它的什么
 
-只在外层做接线，`vendor/` 内文件一行未改：
+以下为最初接入时的外层接线（此后对 `vendor/` 内文件的补丁见第 6 节）：
 
 1. `dist/index.js` 在启用阅读器时调用上游的 `apply(ctx, config)`，并把 `dataDir` 做成 getter，始终指向本插件当前的受管库目录；
 2. `cordis.patch.yml` 复制了上游随包附带的「论文伴读」agent preset（persona + 压缩组），id 仍为 `preset-paper-reader`；
@@ -61,3 +61,12 @@ MIT 许可不授予商标权。本插件不以 `dsh-paper-reader` / `论文伴�
 当前取自 `pdfjs-dist@6.3.289`（与 reader 打包的 pdf.js 一致）。许可文件 `LICENSE_JBIG2`、`LICENSE_OPENJPEG` 随文件保留。
 
 升级阅读器时：先看 `reader/vendor/pdf.worker.min.mjs` 的版本，再从同版本 pdfjs-dist 包里取这 4 个文件覆盖。
+
+## 6. 本地补丁记录 / Local patches
+
+`vendor/paper-reader/dist/` 与 `vendor/paper-reader/reader/index.html` 并非逐字节等同上游，升级覆盖后需要重新应用：
+
+- **DSH 0.3 认证兼容**：`dist/host.js` 的 `/paper-reader` 路由声明 `auth: 'required'`，并保留 0.2.x 的 `connection.requestRejection` 校验与 0.3 的 peer 兜底。
+- **pdf.js 字体与色彩资源（2026-12-27）**：`reader/vendor/` 新增 `cmaps/`（168 个 `.bcmap`，另附 `LICENSE`）、`standard_fonts/`（Foxit 与 Liberation 字体及其许可）、`iccs/`（ICC 配置，CC0）、`qcms_bg.wasm` 与 `LICENSE_PDFJS`、`LICENSE_QCMS`、`LICENSE_PDFJS_QCMS`，全部取自与 `pdf.worker.min.mjs` 同版本的 `pdfjs-dist@6.3.289`。`reader/index.html` 的三处 `getDocument` 统一传入 `PDF_FONT_OPTIONS`（`cMapUrl`、`cMapPacked: true`、`standardFontDataUrl`、`iccUrl`）；`dist/host.js` 的 `/vendor/` 静态路由允许 `cmaps/`、`standard_fonts/`、`iccs/` 子目录，并拒绝 `..` 路径穿越。原因：未嵌入中文字体的 PDF（GBK-EUC-H / UniGB-UCS2-H 等）缺 CMap 时中文整段不显示、只余数字和标点；缺 ICC wasm 时 CMYK 色彩退化为错误颜色。
+
+升级阅读器时：先看 `reader/vendor/pdf.worker.min.mjs` 的版本，再从同版本 `pdfjs-dist` 包整体替换 `cmaps/`、`standard_fonts/`、`iccs/` 与 `qcms_bg.wasm`，并确认 `index.html` 的 `PDF_FONT_OPTIONS` 与路由白名单仍在。

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { statSync, existsSync } from 'node:fs';
 import { listTopicDirs, listPapers, readMeta, writeMeta } from './library.js';
 import { extractText } from './parse.js';
+import { extractLightPaper, isLightEnabled } from './mineru-light.js';
 
 const OCR_MIN_CHARS = 50;
 
@@ -47,8 +48,9 @@ function filled(meta) {
 export async function backfillPlan(root, { refresh = false } = {}) {
   if (refresh) probeCache.clear();
   const skipped = [];
+  const lightOn = isLightEnabled();
   const groups = {
-    ocr: { key: 'ocr', label: '需要 OCR 解析', hint: 'PDF 没有文字层，先在阅读器里用 MinerU 解析，再让 AI 抽字段', items: [] },
+    ocr: { key: 'ocr', label: '需要 OCR 解析', hint: lightOn ? 'PDF 没有文字层：已开启 MinerU 轻量解析（免 Token），点「OCR 解析」会自动识别，再让 AI 抽字段' : 'PDF 没有文字层：可在「设置 → 阅读与伴读 → 扫描件解析」选择 MinerU 轻量解析（免 Token）或配置云端/本地 MinerU 后点「OCR 解析」，再让 AI 抽字段', items: [] },
     auto: { key: 'auto', label: '可以直接补', hint: '有文字层，AI 或手工都能填', items: [] },
     nonpaper: { key: 'nonpaper', label: '不是论文（建议标记「不用补」）', hint: '教材 / 手册 / 国标 / 章节片段 / 讲义，本来就没有作者年份', items: [] },
   };
@@ -118,6 +120,12 @@ export async function applyFields(root, topic, name, fields) {
 
 /** 用阅读器里已配置的 MinerU 把一篇扫描件解析成文字（复用 vendor/paper-reader） */
 export async function ocrOne(root, topic, name, { force = false } = {}) {
+  // 开了 MinerU 轻量解析（免 Token）就直接走官方免费接口，缓存落在文献旁，和全文索引共用
+  if (isLightEnabled()) {
+    const r = await extractLightPaper(root, topic, name, { force });
+    probeCache.delete(keyOf(topic, name));
+    return { ok: true, chars: r.chars || 0, pages: r.pages || 0, producer: r.source || 'mineru-light' };
+  }
   const { resolvePaper } = await import('../vendor/paper-reader/dist/library.js');
   const { transcribePaper } = await import('../vendor/paper-reader/dist/transcribe.js');
   const { readMineruConfig, MINERU_DEFAULTS } = await import('../vendor/paper-reader/dist/mineru-config.js');

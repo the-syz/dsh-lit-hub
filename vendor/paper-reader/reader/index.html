@@ -741,6 +741,12 @@ const PR_ASSET_BASE = (() => {
 })();
 const PR_API_BASE = PR_ASSET_BASE + 'api';
 PR_WASM_URL = PR_ASSET_BASE + 'vendor/';
+// pdf.js 的字符映射表与标准字体也随插件本地打包：未嵌入中文字体的 PDF（GBK-EUC-H / UniGB-UCS2-H 等）
+// 缺少 cMapUrl 时正文中文整块消失（只剩数字、英文和标点），缺 standardFontDataUrl 时部分西文字体无法绘制。
+const PR_CMAP_URL = PR_ASSET_BASE + 'vendor/cmaps/';
+const PR_STANDARD_FONT_URL = PR_ASSET_BASE + 'vendor/standard_fonts/';
+const PR_ICC_URL = PR_ASSET_BASE + 'vendor/iccs/';
+const PDF_FONT_OPTIONS = { cMapUrl: PR_CMAP_URL, cMapPacked: true, standardFontDataUrl: PR_STANDARD_FONT_URL, iccUrl: PR_ICC_URL };
 // 纯 JS 解码回退：?nowasm=1 时不加载 wasm，改用 *_nowasm_fallback.js（慢但一定能出图）
 let PR_USE_WASM = true;
 try {
@@ -3096,7 +3102,7 @@ async function destroyPdfDoc(doc) {
 async function loadPdf(url, opts = {}) {
   await ensurePdfjs(); // 就绪前禁止触 pdfjsLib（defer 竞态，见文件头注释）
   const seq = ++pdfLoadSeq;
-  const task = pdfjsLib.getDocument({ url, wasmUrl: PR_WASM_URL, useWasm: PR_USE_WASM }); // v6 起不接受字符串参数，必须传对象
+  const task = pdfjsLib.getDocument({ url, wasmUrl: PR_WASM_URL, useWasm: PR_USE_WASM, ...PDF_FONT_OPTIONS }); // v6 起不接受字符串参数，必须传对象
   let doc;
   try {
     doc = await task.promise;
@@ -3198,7 +3204,7 @@ function loadViewDoc(key) {
   if (viewLoads.has(key)) return viewLoads.get(key)
   const seq = ++viewLoadSeq
   const variant = key === 'orig' ? null : key
-  const task = pdfjsLib.getDocument({ url: pdfUrl(variant), wasmUrl: PR_WASM_URL, useWasm: PR_USE_WASM })
+  const task = pdfjsLib.getDocument({ url: pdfUrl(variant), wasmUrl: PR_WASM_URL, useWasm: PR_USE_WASM, ...PDF_FONT_OPTIONS })
   const p = (async () => {
     const doc = await task.promise
     if (seq !== viewLoadSeq) { try { await task.destroy(); } catch { /* stale */ } return null }
@@ -5421,7 +5427,7 @@ async function openSplit() {
   if (pdfDocZh) { await destroyPdfDoc(pdfDocZh); pdfDocZh = null; }
   let task = null;
   try {
-    task = pdfjsLib.getDocument({ url: pdfUrl('zh'), wasmUrl: PR_WASM_URL, useWasm: PR_USE_WASM });
+    task = pdfjsLib.getDocument({ url: pdfUrl('zh'), wasmUrl: PR_WASM_URL, useWasm: PR_USE_WASM, ...PDF_FONT_OPTIONS });
     const doc = await task.promise;
     if (seq !== splitLoadSeq) { try { await task.destroy(); } catch { /* 已被新请求/teardown 取代 */ } return; }
     pdfDocZh = doc;

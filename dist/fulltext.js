@@ -14,6 +14,7 @@ import { hubDir, listTopicDirs, listPapers } from './library.js';
 import { extractPages } from './parse.js';
 import { writeAtomic } from './fsutil.js';
 import { expandQuery, loadGlossary } from './glossary.js';
+import { extractLightPaper, isLightEnabled, getLightProgress } from './mineru-light.js';
 
 const DOCS_FILE = 'docs.json';
 const TOKENS_FILE = 'tokens.json';
@@ -32,7 +33,7 @@ export function isFulltextBuilt(root) {
   return !!root && existsSync(join(ftDir(root), DOCS_FILE));
 }
 
-function docKey(topic, stem) {
+export function docKey(topic, stem) {
   return createHash('sha1').update(topic + '/' + stem, 'utf8').digest('hex').slice(0, 16);
 }
 
@@ -129,61 +130,162 @@ async function extractDoc(root, topic, paper) {
   const cached = readExistingText(dir, stem);
   if (cached) return cached;
   const pdf = join(dir, paper.name);
-  const r = await extractPages(pdf, MAX_PDF_PAGES);
-  if (!r.pages || !r.pages.length) {
-    return { text: '', spans: [], source: 'pdf', reason: r.reason || 'no-text' };
+  let r = null;
+  let localFailure = null;
+  try {
+    r = await extractPages(pdf, MAX_PDF_PAGES);
+  } catch (err) {
+    localFailure = String((err && err.message) || err);
   }
   let text = '';
   const spans = [];
-  for (let i = 0; i < r.pages.length; i += 1) {
-    const t = r.pages[i];
-    if (!t) continue;
-    if (text) text += '\n\n';
-    const start = text.length;
-    text += t;
-    spans.push({ page: i + 1, start, end: text.length });
+  if (r && r.pages && r.pages.length) {
+    for (let i = 0; i < r.pages.length; i += 1) {
+      const t = r.pages[i];
+      if (!t) continue;
+      if (text) text += '\n\n';
+      const start = text.length;
+      text += t;
+      spans.push({ page: i + 1, start, end: text.length });
+    }
   }
-  return { text, spans, source: 'pdf', reason: null };
+  if (text.trim()) return { text, spans, source: 'pdf', reason: null };
+  // 本地抽不到文字（扫描件 / 加密 / 读不出）时，开着「MinerU 轻量解析」就自动转云端免费识别
+  const localReason = localFailure || (r && r.reason) || 'no-text';
+  if (isLightEnabled()) {
+    try {
+      const light = await extractLightPaper(root, topic, paper);
+      if (light && light.text && light.text.trim()) {
+        return { text: light.text, spans: light.spans || [], source: 'mineru-light', reason: null };
+      }
+      return { text: '', spans: [], source: 'pdf', reason: 'MinerU 轻量解析没有返回文字' };
+    } catch (err) {
+      return { text: '', spans: [], source: 'pdf', reason: String((err && err.message) || err) || localReason };
+    }
+  }
+  return { text, spans, source: 'pdf', reason: localReason };
 }
 
 // ── 构建 ──────────────────────────────────────────────────────────────────────
 const building = new Set();
+const controls = new Map(); // root → { paused }
 
 export function isFulltextBuilding(root) {
   return building.has(root);
 }
 
+export function isFulltextPaused(root) {
+  const c = controls.get(root);
+  return !!(c && c.paused);
+}
+
+/** 暂停/继续全文索引：只在构建进行中有意义，返回 null 表示当前没有构建任务。 */
+export function setFulltextPaused(root, paused) {
+  if (!root || !building.has(root)) return null;
+  const c = controls.get(root) || { paused: false };
+  c.paused = !!paused;
+  controls.set(root, c);
+  return c.paused;
+}
+
 /** 启动时/改库后：只在索引已建过时做增量更新，未建不主动抽全文。 */
 export function refreshFulltextIfBuilt(root) {
   if (!root || !isFulltextBuilt(root) || building.has(root)) return;
-  buildFulltextIndex(root).catch(() => {});
+  // 自动刷新不反复重试已知失败的扫描件（避免每次改库都重跑无文字层的 PDF）；
+  // 用户点「补齐索引」时不带 retryFailed:false，会重试失败篇目（开启轻量解析后即可 OCR）。
+  buildFulltextIndex(root, { retryFailed: false }).catch(() => {});
 }
 
+/**
+ * 建立 / 补齐 / 重建全文索引。
+ *   options.force === true       全量重建：每篇都重新抽取
+ *   options.onlyKeys = Set<key>  只重抽指定文献，其余沿用旧结果
+ *   默认（force 不为 true、无 onlyKeys）为「补齐 / 增量」：
+ *     已成功且有缓存、PDF 未变化的文献直接复用（不重抽）；
+ *     只有新增、内容变化、缺失或上次失败的文献进入本次抽取队列。
+ *     options.retryFailed === false 时连带上次失败的也先跳过（自动刷新用）。
+ * 进度（status.done / status.total）在构建期间只统计本次真正要处理的候选篇数，
+ * 完成后 total 恢复为全库篇数，避免把「补齐 17 篇」误显示成重建 322 篇。
+ */
 export async function buildFulltextIndex(root, options = {}) {
   if (!root) throw new Error('没有文献库');
   if (building.has(root)) return fulltextStatus(root);
   building.add(root);
+  controls.set(root, { paused: false });
+  // 只重抽指定文献（设置里逐篇「重新解析」）：其它文献只复用旧缓存、不重新抽取。
+  const onlyKeys = options.onlyKeys instanceof Set && options.onlyKeys.size ? options.onlyKeys : null;
+  const force = options.force === true;
+  const retryFailed = options.retryFailed !== false;
   const started = Date.now();
   const dir = ftDir(root);
   const textDir = join(dir, TEXT_DIR);
   mkdirSync(textDir, { recursive: true });
   const old = readJson(join(dir, DOCS_FILE), null);
   const oldByKey = new Map(((old && old.docs) || []).map((d) => [d.key, d]));
+  const hadIndex = oldByKey.size > 0;
+  const jobMode = onlyKeys ? 'retry' : (!hadIndex ? 'build' : (force ? 'rebuild' : 'fill'));
 
   const papers = [];
   for (const topic of listTopicDirs(root)) {
     for (const p of listPapers(root, topic)) papers.push({ topic, ...p });
   }
-  const total = papers.length;
   let done = 0;
   let reused = 0;
   let extracted = 0;
   const failed = [];
+  const results = new Array(papers.length);
+  const work = [];
+
+  // 先分类：能直接复用的读缓存，只有候选进入 work 等待抽取。
+  for (let i = 0; i < papers.length; i += 1) {
+    const p = papers[i];
+    const stem = p.name.replace(/\.pdf$/i, '');
+    const key = docKey(p.topic, stem);
+    const textFile = join(textDir, key + '.json');
+    const prev = oldByKey.get(key);
+    const selected = !!onlyKeys && onlyKeys.has(key);
+    if (onlyKeys && !selected) {
+      // 单篇重试：未点到的文献沿用旧结果（保持索引整体不变，不顺手重抽别篇）。
+      if (prev) {
+        const cached = readJson(textFile, null);
+        const oldText = String((cached && cached.text) || '');
+        results[i] = { ...prev, _text: oldText };
+        if (oldText.trim() && !prev.failed) reused += 1;
+        else failed.push({ topic: p.topic, name: p.name, reason: prev.reason || (cached && cached.reason) || 'no-text' });
+      }
+      continue;
+    }
+    let sha = null;
+    try {
+      sha = createHash('sha256').update(readFileSync(join(root, p.topic, p.name))).digest('hex');
+    } catch { /* 读不到算失败 */ }
+    const forceThis = force || selected;
+    if (!forceThis && prev && sha && prev.sha256 === sha && existsSync(textFile)) {
+      const cached = readJson(textFile, null);
+      const oldText = String((cached && cached.text) || '');
+      if (!prev.failed && oldText.trim()) {
+        results[i] = { ...prev, _text: oldText };
+        reused += 1;
+        continue;
+      }
+      // 上次没抽到文字（扫描件 / 解析失败）：默认进入候选重试一次，
+      // 这样刚做完 MinerU 识别的、或刚打开轻量解析的文献能被补进来。
+      if (prev.failed && !retryFailed) {
+        results[i] = { ...prev, _text: oldText };
+        failed.push({ topic: p.topic, name: p.name, reason: prev.reason || (cached && cached.reason) || 'no-text' });
+        continue;
+      }
+    }
+    work.push({ i, p, key, textFile, sha });
+  }
+  // 构建期间 total 只表示「本次要处理的篇数」，不再等于全库篇数。
+  const total = work.length;
 
   const writeStatus = () => {
     try {
       writeAtomic(join(dir, STATUS_FILE), JSON.stringify({
         building: true,
+        mode: jobMode,
         started_at: new Date(started).toISOString(),
         done,
         total,
@@ -194,37 +296,26 @@ export async function buildFulltextIndex(root, options = {}) {
   };
   writeStatus();
 
-  const results = new Array(total);
   let cursor = 0;
   const worker = async () => {
     for (;;) {
-      const i = cursor;
+      const ctl = controls.get(root);
+      if (ctl && ctl.paused) { await new Promise((r) => setTimeout(r, 200)); continue; }
+      const w = cursor;
       cursor += 1;
-      if (i >= total) return;
-      const p = papers[i];
+      if (w >= work.length) return;
+      const { i, p, key, textFile, sha } = work[w];
       const stem = p.name.replace(/\.pdf$/i, '');
-      const key = docKey(p.topic, stem);
-      const textFile = join(textDir, key + '.json');
-      let sha = null;
+      let entry;
       try {
-        sha = createHash('sha256').update(readFileSync(join(root, p.topic, p.name))).digest('hex');
-      } catch { /* 读不到算失败 */ }
-      const prev = oldByKey.get(key);
-      let entry = null;
-      if (!options.force && prev && sha && prev.sha256 === sha && existsSync(textFile)) {
-        entry = readJson(textFile, null);
-        if (entry) reused += 1;
+        const ex = await extractDoc(root, p.topic, p);
+        entry = { text: ex.text || '', spans: ex.spans || [], source: ex.source || 'pdf', reason: ex.reason || null };
+        writeAtomic(textFile, JSON.stringify(entry));
+      } catch (err) {
+        entry = { text: '', spans: [], source: 'failed', reason: String((err && err.message) || err) };
+        try { writeAtomic(textFile, JSON.stringify(entry)); } catch { /* ignore */ }
       }
-      if (!entry) {
-        try {
-          const ex = await extractDoc(root, p.topic, p);
-          entry = { text: ex.text || '', spans: ex.spans || [], source: ex.source || 'pdf', reason: ex.reason || null };
-          writeAtomic(textFile, JSON.stringify(entry));
-          extracted += 1;
-        } catch (err) {
-          entry = { text: '', spans: [], source: 'failed', reason: String((err && err.message) || err) };
-        }
-      }
+      extracted += 1;
       const text = entry.text || '';
       const ok = !!text.trim();
       if (!ok) failed.push({ topic: p.topic, name: p.name, reason: entry.reason || 'no-text' });
@@ -240,6 +331,7 @@ export async function buildFulltextIndex(root, options = {}) {
         chars: text.length,
         source: entry.source || '',
         failed: !ok,
+        reason: ok ? null : (entry.reason || 'no-text'),
         _text: text,
       };
       done += 1;
@@ -249,9 +341,9 @@ export async function buildFulltextIndex(root, options = {}) {
 
   try {
     const n = Math.min(3, Math.max(1, total));
-    await Promise.all(Array.from({ length: n }, () => worker()));
+    if (total > 0) await Promise.all(Array.from({ length: n }, () => worker()));
 
-    // 倒排：token → 文档下标数组
+    // 倒排：token → 文档下标数组（复用篇直接读缓存文本，不再抽取）
     const postings = new Map();
     let totalChars = 0;
     const docs = [];
@@ -280,9 +372,11 @@ export async function buildFulltextIndex(root, options = {}) {
 
     const status = {
       building: false,
+      mode: jobMode,
       built_at: new Date().toISOString(),
       done: docs.length,
-      total,
+      total: papers.length || docs.length,
+      candidates: total,
       docs: docs.length,
       chars: totalChars,
       tokens: postings.size,
@@ -296,6 +390,7 @@ export async function buildFulltextIndex(root, options = {}) {
     memoryCache.delete(root);
     return status;
   } finally {
+    controls.delete(root);
     building.delete(root);
   }
 }
@@ -310,6 +405,8 @@ export function fulltextStatus(root) {
   return {
     built: list.length > 0,
     building: building.has(root),
+    paused: isFulltextPaused(root),
+    mode: st.mode || null,
     docs: list.length,
     total: st.total ?? list.length,
     done: building.has(root) ? (st.done ?? 0) : list.length,
@@ -319,7 +416,22 @@ export function fulltextStatus(root) {
     failedCount: st.failedCount ?? 0,
     failed: (st.failed || []).slice(0, 10),
     took_ms: st.took_ms ?? null,
+    lightEnabled: isLightEnabled(),
+    light: getLightProgress(),
   };
+}
+
+/** 逐篇索引状态：key = `<topic>/<stem>` → { indexed, failed, reason, source, pages, chars }。没有记录即未建/未收录。 */
+export function fulltextDocStates(root) {
+  const out = new Map();
+  if (!root) return out;
+  const docs = readJson(join(ftDir(root), DOCS_FILE), null);
+  for (const d of (docs && docs.docs) || []) {
+    const key = d.topic + '/' + d.stem;
+    const indexed = !d.failed && d.chars > 0;
+    out.set(key, { indexed, failed: !!d.failed, reason: d.failed ? (d.reason || 'no-text') : null, source: d.source || '', pages: d.pages || 0, chars: d.chars || 0 });
+  }
+  return out;
 }
 
 // ── 读取与检索 ───────────────────────────────────────────────────────────────
@@ -571,5 +683,3 @@ export function fulltextBrief(root) {
     failedCount: st.failedCount,
   };
 }
-
-export { docKey };

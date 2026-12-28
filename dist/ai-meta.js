@@ -183,6 +183,7 @@ export async function aiBackfill(root, options = {}) {
     effort,
     limit = 200,
     onProgress,
+    wait,
     dryRun = false,
     signal,
     extract = extractText,
@@ -213,6 +214,7 @@ export async function aiBackfill(root, options = {}) {
   const failures = [];
 
   for (const t of slice) {
+    if (typeof wait === 'function') await wait();
     tried += 1;
     try {
       let text = readTranscript(root, t.topic, t.name) || '';

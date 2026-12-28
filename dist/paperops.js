@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { assertInside, checkTopicSegment, hubDir, listTopicDirs, readMeta, writeMeta } from './library.js';
 import { syncOne, mergedIndex } from './zotero.js';
 import { uploadPaper } from './ima.js';
+import { metaStateOf } from './status.js';
 
 function today() {
   return new Date().toISOString().slice(0, 10);
@@ -39,6 +40,15 @@ export function paperInfo(root, topic, name) {
   } catch {
     size = 0;
   }
+  const metaSkipped = !!meta?.identity?.meta_skip;
+  const authors = meta?.identity?.authors || [];
+  const year = meta?.identity?.year || null;
+  const metaState = metaStateOf({
+    hasMeta: Boolean(meta),
+    metaSkipped,
+    metaMissing: meta ? (!metaSkipped && (!(Array.isArray(authors) && authors.length) || !year)) : true,
+    doi: meta?.identity?.doi || null,
+  });
   return {
     topic,
     name: file,
@@ -55,6 +65,10 @@ export function paperInfo(root, topic, name) {
     source: meta?.provenance?.source || null,
     zotero: meta?.sync?.zotero || null,
     ima: meta?.sync?.ima || null,
+    obsidian: meta?.sync?.obsidian || null,
+    zoteroDecided: !!meta?.sync?.zotero?.decided_at,
+    imaDecided: !!meta?.sync?.ima?.decided_at,
+    metaState,
     study: readStudy(full),
   };
 }

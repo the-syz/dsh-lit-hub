@@ -29,7 +29,9 @@ import { decidePaper } from './decide.js';
 import { enabledPlatforms, isKnowledgeEnabled, isReferenceEnabled, platformList, readPlatformState, setIndexEnabled, setKnowledgeEnabled, setReferenceType } from './platforms.js';
 import { zoteroSettings, saveZoteroSettings, testConnection, listCollections, pushPaper, pendingPapers, buildRemoteIndex, matchAll, linkMany, unlinkedPapers, syncMany, issues, attachMissing } from './zotero.js';
 import { buildEntries, searchLibrary } from './search.js';
-import { buildFulltextIndex, fulltextBrief, fulltextStatus, isFulltextBuilding, isFulltextBuilt, refreshFulltextIfBuilt, searchFulltext } from './fulltext.js';
+import { buildFulltextIndex, docKey, fulltextBrief, fulltextDocStates, fulltextStatus, isFulltextBuilding, isFulltextBuilt, refreshFulltextIfBuilt, searchFulltext, setFulltextPaused } from './fulltext.js';
+import { indexReasonText, indexStateOf, metaStateOf, readStateOf, summarizeStates } from './status.js';
+import { isLightEnabled, setLightEnabled } from './mineru-light.js';
 import { UNFILED_TOPIC, applyPlan as applyOrganizePlan, detectLayout, discardPlan, organizePlanPath, proposePlan, readPlan, undoPlan } from './organize.js';
 import { applyManualMeta, countNeedBackfill, listNeedBackfill, runBackfill } from './backfill.js';
 import { backfillPlan, setMetaSkip, applyFields, ocrOne } from './metaplan.js';
@@ -234,15 +236,43 @@ function organizeBrief(root) {
 
 async function runOrganizeJob(ctx, root, options) {
   if (organizeJob.running) return { started: false, reason: '上一批还在跑' };
-  organizeJob = { running: true, startedAt: Date.now(), mode: options.mode || 'flat', error: null, finishedAt: 0 };
+  organizeJob = {
+    running: true,
+    startedAt: Date.now(),
+    mode: options.mode || 'flat',
+    error: null,
+    finishedAt: 0,
+    progress: { stage: '准备', percent: 1, detail: '正在准备建库…' },
+  };
+  const report = (info) => {
+    const p = info && typeof info === 'object' ? info : {};
+    const percent = Math.max(0, Math.min(100, Number(p.percent) || 0));
+    organizeJob.progress = { stage: String(p.stage || '处理中'), percent, detail: String(p.detail || '') };
+  };
   try {
     const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
-    const pick = llm ? pickModel(ctx, options) : null;
-    const plan = await proposePlan(root, { ...options, ...(pick || {}), llm: llm || null });
-    organizeJob = { ...organizeJob, running: false, finishedAt: Date.now(), groups: (plan.groups || []).length, items: (plan.items || []).length };
-    appendClientLog('info', 'organize plan ready groups=' + organizeJob.groups + ' items=' + organizeJob.items + ' by=' + (plan.named_by || ''));
+    report({ stage: '选择模型', percent: 2, detail: '正在选择用于命名专题的模型…' });
+    const pick = llm ? await pickNamingModel(ctx, llm) : null;
+    report({ stage: '扫描文献', percent: 4, detail: '正在读取目录与题名…' });
+    const plan = await proposePlan(root, { ...options, ...(pick || {}), llm: llm || null, onProgress: report });
+    organizeJob = {
+      ...organizeJob,
+      running: false,
+      finishedAt: Date.now(),
+      groups: (plan.groups || []).length,
+      items: (plan.items || []).length,
+      progress: {
+        stage: '完成',
+        percent: 100,
+        detail: `已生成 ${(plan.groups || []).length} 个专题 · ${(plan.items || []).length} 篇文献的分类方案`,
+      },
+    };
+    appendClientLog('info', 'organize plan ready groups=' + organizeJob.groups + ' items=' + organizeJob.items + ' by=' + (plan.named_by || '')
+      + (plan.reused_names ? ' reused_names=1' : '')
+      + (plan.naming_error ? ' naming_error=' + plan.naming_error : ''));
   } catch (err) {
     organizeJob = { ...organizeJob, running: false, finishedAt: Date.now(), error: err && err.message ? err.message : String(err) };
+    organizeJob.progress = { ...(organizeJob.progress || {}), stage: '失败', detail: organizeJob.error };
     appendClientLog('error', 'organize plan failed: ' + organizeJob.error);
   }
   return { started: true };
@@ -253,6 +283,16 @@ function describe(root) {
   const report = preflight(root);
   if (!report.exists || !report.isDir) return { libraryRoot: root, status: 'missing', report };
   const library = scanLibrary(root);
+  const ft = fulltextStatus(root);
+  const ftDocs = fulltextDocStates(root);
+  for (const t of library.topics || []) {
+    for (const p of t.papers || []) {
+      p.metaState = metaStateOf(p);
+      p.indexState = indexStateOf(ftDocs.get(t.name + '/' + p.stem), { building: ft.building, built: ft.built });
+      p.readState = readStateOf(p);
+    }
+  }
+  const statusSummary = summarizeStates({ library, fulltext: ft, ftDocs });
   return {
     libraryRoot: root,
     status: 'ready',
@@ -268,6 +308,7 @@ function describe(root) {
     requirements: requirementsFor(root),
     obsidian: obsidianState(),
     fulltext: fulltextBrief(root),
+    statusSummary,
   };
 }
 
@@ -318,12 +359,18 @@ function actionableList(root, platform) {
 
 let backfillJob = { running: false, stage: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null };
 
+/** 可暂停作业的等待点：暂停时原地等待，继续后接着跑。 */
+async function jobWait(job) {
+  while (job && job.paused) await new Promise((r) => setTimeout(r, 200));
+}
+
 function runBackfillJob(root, stage) {
-  backfillJob = { running: true, stage, startedAt: new Date().toISOString(), finishedAt: null, progress: null, result: null, error: null };
+  backfillJob = { running: true, paused: false, stage, startedAt: new Date().toISOString(), finishedAt: null, progress: null, result: null, error: null };
   (async () => {
     try {
       const result = await runBackfill(root, {
         stage,
+        wait: () => jobWait(backfillJob),
         onProgress: (p) => { backfillJob.progress = { ...p, at: Date.now() }; },
       });
       backfillJob.result = result;
@@ -343,6 +390,84 @@ function countNeedsMeta(root) {
   } catch {
     return null;
   }
+}
+
+/** 一键建立元数据：补最小 meta → Zotero / PDF / Crossref 规则补齐 → 有可用模型时再用模型识别剩下的。 */
+function runBuildMetaJob(root, { llm = null, pick = null } = {}) {
+  backfillJob = { running: true, paused: false, stage: 'build', startedAt: new Date().toISOString(), finishedAt: null, progress: null, result: null, error: null };
+  (async () => {
+    const stages = [];
+    let minimal = 0;
+    let ai = null;
+    try {
+      try { minimal = (backfillMissingMetas(root) || {}).filled || 0; } catch { minimal = 0; }
+      const rules = await runBackfill(root, {
+        stage: 'all',
+        wait: () => jobWait(backfillJob),
+        onProgress: (p) => { backfillJob.progress = { ...p, at: Date.now() }; },
+      });
+      if (rules && Array.isArray(rules.stages)) stages.push(...rules.stages);
+      if (llm && pick) {
+        try {
+          backfillJob.progress = { total: countNeedsMeta(root) || 0, done: 0, current: '用模型识别尚未补全的文献…', at: Date.now() };
+          ai = await aiBackfill(root, {
+            llm, ...pick, limit: 500,
+            wait: () => jobWait(backfillJob),
+            onProgress: (p) => { backfillJob.progress = { ...p, current: undefined, at: Date.now() }; },
+          });
+        } catch (err) {
+          ai = { error: errText(err) };
+        }
+      }
+      backfillJob.result = { minimal, stages, ai, stillMissing: countNeedsMeta(root) };
+    } catch (err) {
+      backfillJob.error = errText(err);
+    } finally {
+      backfillJob.running = false;
+      backfillJob.finishedAt = new Date().toISOString();
+    }
+  })();
+  return backfillJob;
+}
+
+/** 正在跑的后台作业清单（只读，给首页状态总览用）。kind: pauseable=可暂停，auto=自动在跑。 */
+function jobsBrief(root, extra = {}) {
+  const jobs = [];
+  if (root) {
+    const ft = fulltextStatus(root);
+    if (ft.building) {
+      const lt = ft.light;
+      const detail = lt && lt.chunks ? `轻量解析第 ${lt.chunk}/${lt.chunks} 块 · ${lt.state}` : `已处理 ${ft.done}/${ft.total} 篇`;
+      jobs.push({ id: 'fulltext', kind: 'pauseable', label: '全文索引', detail, done: ft.done || 0, total: ft.total || 0, paused: !!ft.paused });
+    }
+    if (backfillJob.running) {
+      const pr = backfillJob.progress || {};
+      const labels = { zotero: '从 Zotero 补齐元数据', pdf: '从 PDF 首页识别元数据', crossref: '按标题匹配元数据', ai: 'AI 识别元数据', ocr: 'OCR 识别扫描件', build: '建立元数据' };
+      const doneRaw = pr.done !== undefined ? pr.done : (pr.tried !== undefined ? pr.tried : (backfillJob.stage === 'zotero' ? pr.updated : null));
+      const done = doneRaw === null || doneRaw === undefined ? null : Number(doneRaw) || 0;
+      const total = pr.total ? Number(pr.total) : null;
+      let detail = '正在处理…';
+      if (pr.current) detail = `正在处理：${String(pr.current).slice(0, 40)}`;
+      else if (done !== null && total) detail = `已处理 ${done}/${total} 篇`;
+      jobs.push({ id: 'meta', kind: 'pauseable', label: labels[backfillJob.stage] || '元数据补齐', detail, done, total, paused: !!backfillJob.paused });
+    }
+    if (glossaryJob.running) jobs.push({ id: 'glossary', kind: 'auto', label: '自动术语表', detail: '正在更新术语…' });
+    if (organizeJob.running) jobs.push({ id: 'organize', kind: 'auto', label: '建库向导', detail: '正在生成专题分类方案…' });
+  }
+  const { autoSync, zoteroJob: zj, imaJob } = extra;
+  if (autoSync && autoSync.running) {
+    const done = Object.values(autoSync.counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+    jobs.push({ id: 'zotero-sync', kind: 'auto', label: '平台自动对账', detail: autoSync.total ? `已处理 ${done}/${autoSync.total} 篇` : '正在对账…', done: done || null, total: autoSync.total || null });
+  } else if (zj && zj.running) {
+    // 手动点「同步」起的批次也要出现在总览里，否则按钮永远不知道它跑完没有
+    const d = Math.min(Number(zj.done) || 0, Number(zj.total) || 0);
+    const detail = zj.current ? `正在同步：${String(zj.current).slice(0, 40)}` : (zj.total ? `已处理 ${d}/${zj.total} 篇` : '正在准备…');
+    jobs.push({ id: 'zotero-sync', kind: 'auto', label: '同步到 Zotero', detail, done: zj.total ? d : null, total: Number(zj.total) || null });
+  }
+  if (imaJob && imaJob.running) {
+    jobs.push({ id: 'ima', kind: 'auto', label: '上传到 IMA', detail: imaJob.current ? `正在上传：${String(imaJob.current).slice(0, 40)}` : `已处理 ${imaJob.done || 0}/${imaJob.total || 0} 篇`, done: imaJob.done || 0, total: imaJob.total || 0 });
+  }
+  return jobs;
 }
 
 /** AI 补齐：把首页文本交给 Harness 当前模型，只填空白字段 */
@@ -370,6 +495,34 @@ async function pickGlossaryModel(ctx, llm) {
       effort = pickEffort((info && info.reasoning && info.reasoning.efforts) || []);
     } catch { /* ignore */ }
   }
+  return { provider, model, effort };
+}
+
+/**
+ * 给建库向导起名挑模型：沿用当前会话/默认模型，但推理档固定取该模型声明里最低的一档。
+ * 起名只是把 7 组标题翻译成短中文名；若继承会话里的高推理档，思考会吃掉全部 maxTokens，
+ * 正文 JSON 就会被截断或为空，导致整版专题名降级成关键词。
+ */
+async function pickNamingModel(ctx, llm) {
+  let provider = '';
+  let model = '';
+  let effort;
+  const cur = currentModel(ctx);
+  if (cur) { provider = cur.provider; model = cur.model; }
+  if (!provider || !model) {
+    try {
+      const dm = typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : undefined;
+      const all = await aiModels(llm, dm);
+      const pref = all.preferred || (all.models && all.models[0]);
+      if (pref) { provider = pref.provider; model = pref.model; effort = all.defaultEffort; }
+    } catch { /* ignore */ }
+  }
+  if (!provider || !model) return null;
+  try {
+    const info = await llm.resolveModelInfo(provider, model);
+    const low = pickEffort((info && info.reasoning && info.reasoning.efforts) || []);
+    if (low) effort = low;
+  } catch { /* 拿不到模型信息就只带 provider/model，由服务端用默认档 */ }
   return { provider, model, effort };
 }
 
@@ -415,11 +568,12 @@ function autoGlossary(ctx, root, options = {}) {
 }
 
 function runAiBackfillJob(root, options) {
-  backfillJob = { running: true, stage: 'ai', startedAt: new Date().toISOString(), finishedAt: null, progress: null, result: null, error: null };
+  backfillJob = { running: true, paused: false, stage: 'ai', startedAt: new Date().toISOString(), finishedAt: null, progress: null, result: null, error: null };
   (async () => {
     try {
       const result = await aiBackfill(root, {
         ...options,
+        wait: () => jobWait(backfillJob),
         onProgress: (p) => { backfillJob.progress = { ...p, at: Date.now() }; },
       });
       backfillJob.result = result;
@@ -434,11 +588,12 @@ function runAiBackfillJob(root, options) {
 }
 
 function runMetaOcrJob(root, items, { force = false } = {}) {
-  backfillJob = { running: true, stage: 'ocr', startedAt: new Date().toISOString(), finishedAt: null, progress: null, result: null, error: null };
+  backfillJob = { running: true, paused: false, stage: 'ocr', startedAt: new Date().toISOString(), finishedAt: null, progress: null, result: null, error: null };
   (async () => {
     const out = { stage: 'ocr', total: items.length, done: 0, ok: 0, failed: 0, failures: [] };
     try {
       for (const it of items) {
+        await jobWait(backfillJob);
         out.done += 1;
         backfillJob.progress = { total: items.length, done: out.done, current: it.title || it.name, at: Date.now() };
         try {
@@ -654,7 +809,10 @@ export function registerRoutes(ctx, config) {
             try { embed = await readEmbedConfig(); } catch { /* 未配置 */ }
             json(res, 200, {
                 translate: { mode: active ? 'custom' : 'harness', model: active?.model ?? null, endpoint: active?.baseUrl ?? null, hasKey: !!(active && active.apiKey) },
-                mineru: { enabled: !!(mineru && (mineru.enabled || mineru.mode === 'cloud' || mineru.mode === 'local')), mode: mineru?.mode ?? null },
+                mineru: (() => {
+                    const light = isLightEnabled();
+                    return { enabled: !!(light || (mineru && (mineru.enabled || mineru.mode === 'cloud' || mineru.mode === 'local'))), mode: light ? 'light' : (mineru?.mode ?? null) };
+                })(),
                 embed: { enabled: !!(embed && (embed.enabled || embed.endpoint)), endpoint: embed?.endpoint ?? null },
             });
         }
@@ -675,6 +833,7 @@ export function registerRoutes(ctx, config) {
                 let embed = null;
                 try { mineru = await readMineruConfig(); } catch { /* 未配置 */ }
                 try { embed = await readEmbedConfig(); } catch { /* 未配置 */ }
+                const light = isLightEnabled();
                 json(res, 200, {
                     translate: {
                         mode: active ? 'custom' : 'harness',
@@ -684,7 +843,7 @@ export function registerRoutes(ctx, config) {
                         endpoints: store.endpoints.map((e) => ({ id: e.id, label: e.label ?? '', endpoint: e.baseUrl ?? '', model: e.model ?? '' })),
                     },
                     mineru: {
-                        mode: mineru?.mode ?? 'off',
+                        mode: light ? 'light' : (mineru?.mode ?? 'off'),
                         localBaseUrl: mineru?.local?.baseUrl ?? '',
                         hasLocalKey: !!mineru?.local?.apiKey,
                         cloudBaseUrl: mineru?.cloud?.baseUrl ?? '',
@@ -704,15 +863,33 @@ export function registerRoutes(ctx, config) {
                         const { clearTranslateConfig } = await import('../vendor/paper-reader/dist/translate-config.js');
                         await clearTranslateConfig();
                         out.translate = 'cleared';
-                    } else if (t.endpoint || t.model || t.apiKey) {
-                        await saveTranslateEndpoint({ baseUrl: String(t.endpoint ?? '').trim(), model: String(t.model ?? '').trim(), apiKey: String(t.apiKey ?? '').trim() });
+                    } else if (typeof t.endpoint === 'string' || typeof t.model === 'string' || typeof t.apiKey === 'string') {
+                        // 自动应用会逐字段提交：留空的密钥沿用已保存的值，显式填空的地址/模型按空值写回（清空即停用自定义端点）。
+                        const store = await readTranslateEndpointStore();
+                        const active = store.endpoints.find((e) => e.id === store.activeId) || store.endpoints[0] || null;
+                        const typedKey = typeof t.apiKey === 'string' ? t.apiKey.trim() : '';
+                        await saveTranslateEndpoint({
+                            baseUrl: String(t.endpoint ?? active?.baseUrl ?? '').trim(),
+                            model: String(t.model ?? active?.model ?? '').trim(),
+                            apiKey: typedKey || active?.apiKey || '',
+                        });
                         out.translate = 'saved';
                     }
                 }
                 if (body.mineru) {
                     const cfg = (await readMineruConfig()) ?? JSON.parse(JSON.stringify(MINERU_DEFAULTS));
                     const m = body.mineru;
-                    if (typeof m.mode === 'string') cfg.mode = m.mode;
+                    if (typeof m.mode === 'string') {
+                        if (m.mode === 'light') {
+                            // 轻量解析是免费、免 Token 的官方接口：开关记在 hub 自己的本机配置里，
+                            // 阅读器的 MinerU 配置保持 off，避免误走阅读器里那套需要配置的通道。
+                            setLightEnabled(true);
+                            cfg.mode = 'off';
+                        } else {
+                            setLightEnabled(false);
+                            cfg.mode = m.mode;
+                        }
+                    }
                     if (typeof m.localBaseUrl === 'string' && m.localBaseUrl.trim()) cfg.local.baseUrl = m.localBaseUrl.trim();
                     if (typeof m.localApiKey === 'string' && m.localApiKey.trim()) cfg.local.apiKey = m.localApiKey.trim();
                     if (typeof m.cloudBaseUrl === 'string' && m.cloudBaseUrl.trim()) cfg.cloud.baseUrl = m.cloudBaseUrl.trim();
@@ -728,12 +905,22 @@ export function registerRoutes(ctx, config) {
                         out.embed = 'cleared';
                     } else {
                         const prev = (await readEmbedConfig()) || {};
-                        await writeEmbedConfig({
-                            ...prev,
-                            ...(e.endpoint ? { baseUrl: String(e.endpoint).trim() } : {}),
-                            ...(e.model ? { model: String(e.model).trim() } : {}),
-                            ...(e.apiKey ? { apiKey: String(e.apiKey).trim() } : {}),
-                        });
+                        const next = { ...prev };
+                        // 与翻译端点一致：字符串字段按提交值写回（允许清空），未提交或留空的密钥保持原值。
+                        if (typeof e.endpoint === 'string') {
+                            const v = e.endpoint.trim();
+                            if (v) next.baseUrl = v; else delete next.baseUrl;
+                        }
+                        if (typeof e.model === 'string') {
+                            const v = e.model.trim();
+                            if (v) next.model = v; else delete next.model;
+                        }
+                        if (typeof e.apiKey === 'string' && e.apiKey.trim()) next.apiKey = e.apiKey.trim();
+                        if (Object.keys(next).length) await writeEmbedConfig(next);
+                        else {
+                            const { clearEmbedConfig } = await import('../vendor/paper-reader/dist/embed-config.js');
+                            await clearEmbedConfig();
+                        }
                         out.embed = 'saved';
                     }
                 }
@@ -810,6 +997,55 @@ export function registerRoutes(ctx, config) {
       json(res, 200, { started: true, ...fulltextStatus(root), building: true });
       return;
     }
+    if (method === 'POST' && p === '/api/fulltext/reindex-one') {
+      const root = requireRoot(res);
+      if (!root) return;
+      const body = (await readBody(req).catch(() => ({}))) || {};
+      const topic = String(body.topic || '').trim();
+      const name = String(body.name || '').trim();
+      if (!topic || !name || /[\\/]/.test(topic) || /[\\/]/.test(name) || !/\.pdf$/i.test(name)) {
+        json(res, 400, { error: '需要指定一篇文献（topic + name）' });
+        return;
+      }
+      if (!existsSync(join(root, topic, name))) {
+        json(res, 404, { error: '这篇文献不在库里了' });
+        return;
+      }
+      if (isFulltextBuilding(root)) {
+        json(res, 409, { started: false, error: '索引正在建立，稍后再试', ...fulltextStatus(root) });
+        return;
+      }
+      const stem = name.replace(/\.pdf$/i, '');
+      buildFulltextIndex(root, { onlyKeys: new Set([docKey(topic, stem)]) })
+        .then((st) => {
+          appendClientLog('info', 'fulltext reindex one: ' + JSON.stringify({ topic, name, docs: st.docs, failed: st.failedCount, took_ms: st.took_ms }));
+          autoGlossary(ctx, root, { force: false });
+        })
+        .catch((err) => appendClientLog('error', 'fulltext reindex one failed: ' + errText(err)));
+      json(res, 200, { started: true, ...fulltextStatus(root), building: true });
+      return;
+    }
+    if (method === 'POST' && p === '/api/jobs/pause') {
+      const root = requireRoot(res);
+      if (!root) return;
+      const body = (await readBody(req).catch(() => ({}))) || {};
+      const id = String(body.id || '');
+      const paused = body.paused === true || body.paused === 'true';
+      if (id === 'fulltext') {
+        if (!isFulltextBuilding(root)) { json(res, 409, { error: '当前没有在跑的全文索引任务' }); return; }
+        const now = setFulltextPaused(root, paused);
+        json(res, 200, { ok: true, id, paused: now === true, job: fulltextStatus(root) });
+        return;
+      }
+      if (id === 'meta') {
+        if (!backfillJob.running) { json(res, 409, { error: '当前没有在跑的元数据任务' }); return; }
+        backfillJob.paused = paused;
+        json(res, 200, { ok: true, id, paused: backfillJob.paused, job: backfillJob });
+        return;
+      }
+      json(res, 400, { error: '这个任务不支持暂停' });
+      return;
+    }
     if (method === 'GET' && p === '/api/search/fulltext') {
       const root = requireRoot(res);
       if (!root) return;
@@ -852,7 +1088,7 @@ export function registerRoutes(ctx, config) {
           imaPendingCount = null;
         }
       }
-      json(res, 200, { ...describe(root), inbox, zoteroPending, zoteroAuto: autoSync, imaPending: imaPendingCount, imaJob, imaAuto: imaSettings(), configPath: localConfigPath() });
+      json(res, 200, { ...describe(root), inbox, zoteroPending, zoteroAuto: autoSync, imaPending: imaPendingCount, imaJob, imaAuto: imaSettings(), configPath: localConfigPath(), jobs: jobsBrief(root, { autoSync, zoteroJob, imaJob }) });
       return;
     }
 
@@ -904,8 +1140,7 @@ export function registerRoutes(ctx, config) {
           .map((c) => ({
             name: c.name.trim(),
             topics: (Array.isArray(c.topics) ? c.topics : []).filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim()),
-          }))
-          .filter((c) => c.topics.length > 0);
+          }));
         if (cats.length) cfg.categories = cats;
       }
       if (body.topicKeywords && typeof body.topicKeywords === 'object') {
@@ -1348,9 +1583,10 @@ export function registerRoutes(ctx, config) {
 
     // 孤立 meta（文件没了、meta 还在）：给用户一个显式清理动作
     if (method === 'POST' && p === '/api/library/clean-orphans') {
-      if (!requireRoot(res)) return;
+      const root = requireRoot(res);
+      if (!root) return;
       try {
-        json(res, 200, { ok: true, ...cleanOrphanMetas(root()), ...describe(root()) });
+        json(res, 200, { ok: true, ...cleanOrphanMetas(root), ...describe(root) });
       } catch (err) {
         json(res, 400, { error: errText(err) });
       }
@@ -1380,8 +1616,10 @@ export function registerRoutes(ctx, config) {
       const root = resolveLibraryRoot(config);
       if (!root) { json(res, 400, { error: '还没有纳入文献库' }); return; }
       if (organizeJob.running) { json(res, 409, { error: '上一批还在跑' }); return; }
-      const started = await runOrganizeJob(ctx, root, { mode: body.mode === 'library' ? 'library' : 'flat' });
-      json(res, 200, { ok: true, ...started, job: organizeJob });
+      // 不阻塞 HTTP 响应：马上返回 job，让前端轮询 /api/organize/job 显示阶段与进度。
+      const pending = runOrganizeJob(ctx, root, { mode: body.mode === 'library' ? 'library' : 'flat' });
+      pending.catch((err) => appendClientLog('error', 'organize job failed: ' + errText(err)));
+      json(res, 200, { ok: true, started: true, job: organizeJob });
       return;
     }
     if (method === 'GET' && p === '/api/organize/job') {
@@ -1467,6 +1705,123 @@ export function registerRoutes(ctx, config) {
         json(res, 200, { ok: true, ...plan });
       } catch (err) {
         json(res, 400, { error: errText(err) });
+      }
+      return;
+    }
+
+    // 总览「元数据」卡片点「查看」：缺基础记录 / 待补齐逐篇清单（只读）
+    if (method === 'GET' && p === '/api/library/meta-issues') {
+      const root = requireRoot(res);
+      if (!root) return;
+      try {
+        const refresh = url.searchParams.get('refresh') === '1';
+        const [scan, plan] = await Promise.all([scanLibrary(root), backfillPlan(root, { refresh })]);
+        const missing = [];
+        for (const t of (scan.topics || [])) {
+          for (const paper of (t.papers || [])) {
+            if (paper.hasMeta) continue;
+            missing.push({ topic: t.name, name: paper.name, no: paper.no, title: paper.title || paper.stem || paper.name });
+          }
+        }
+        const groups = [];
+        if (missing.length) {
+          groups.push({
+            key: 'missing',
+            label: '还没建基础记录',
+            hint: '点「建立 / 一键补齐」会先给这些 PDF 建最小记录，再补作者、年份等字段',
+            count: missing.length,
+            items: missing.slice(0, 200),
+          });
+        }
+        for (const g of (plan.groups || [])) {
+          const items = g.items || [];
+          if (!items.length) continue;
+          groups.push({ ...g, count: items.length, items: items.slice(0, 200) });
+        }
+        const skippedItems = (plan.skipped || []).map((it) => ({
+          topic: it.topic || '',
+          name: it.name || '',
+          no: it.no || '',
+          title: it.title || it.name || '',
+        }));
+        const skipped = skippedItems.length;
+        const okCount = Math.max(0, (scan.total || 0) - missing.length - (plan.total || 0) - skipped);
+        json(res, 200, {
+          ok: true,
+          total: scan.total || 0,
+          counts: { ok: okCount, missing: missing.length, incomplete: plan.total || 0, skipped },
+          groups,
+          skipped: skippedItems,
+          checkedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        json(res, 400, { ok: false, error: errText(err) });
+      }
+      return;
+    }
+
+    // 总览「全文索引」卡片点「查看」：未收录（失败原因）/ 未建逐篇清单（只读）
+    if (method === 'GET' && p === '/api/fulltext/issues') {
+      const root = requireRoot(res);
+      if (!root) return;
+      try {
+        const scan = scanLibrary(root);
+        const docs = fulltextDocStates(root);
+        const st = fulltextStatus(root);
+        const failed = [];
+        const todo = [];
+        let indexed = 0;
+        for (const t of (scan.topics || [])) {
+          for (const paper of (t.papers || [])) {
+            const doc = docs.get(t.name + '/' + paper.stem);
+            if (doc && doc.indexed) { indexed += 1; continue; }
+            const item = { topic: t.name, name: paper.name, stem: paper.stem, no: paper.no, title: paper.title || paper.stem || paper.name };
+            if (doc && doc.failed) failed.push({ ...item, reason: indexReasonText(doc.reason) });
+            else todo.push(item);
+          }
+        }
+        const groups = [];
+        const lightOn = isLightEnabled();
+        if (failed.length) {
+          groups.push({
+            key: 'failed',
+            label: '未收录',
+            hint: lightOn
+              ? '这些 PDF 还是没抽出文字：轻量解析已开启，补齐索引时会自动重试；仍失败可看下面的原因'
+              : '这些 PDF 没能抽出文字：可在「扫描件解析」里选择「MinerU 轻量解析（免 Token）」后再补齐索引；或在阅读器里用 MinerU 精准解析一次',
+            count: failed.length, items: failed.slice(0, 200),
+          });
+        }
+        if (todo.length) {
+          groups.push({
+            key: st.building ? 'building' : 'todo',
+            label: st.building ? '等待收录' : '还没建索引',
+            hint: st.building ? '索引正在建立中，完成后这里会自动刷新' : '点「建立索引 / 补齐索引」开始建，只收录新增加的 PDF',
+            count: todo.length,
+            items: todo.slice(0, 200),
+          });
+        }
+        json(res, 200, {
+          ok: true,
+          total: scan.total || 0,
+          built: !!st.built,
+          building: !!st.building,
+          paused: !!st.paused,
+          done: st.done || 0,
+          docs: st.docs || 0,
+          chars: st.chars || 0,
+          indexed,
+          failed: failed.length,
+          todo: todo.length,
+          lightEnabled: lightOn,
+          light: st.light || null,
+          mode: st.mode || null,
+          progress: st.building ? { done: st.done || 0, total: st.total || 0 } : null,
+          groups,
+          checkedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        json(res, 400, { ok: false, error: errText(err) });
       }
       return;
     }
@@ -1794,9 +2149,32 @@ export function registerRoutes(ctx, config) {
     }
 
     if (method === 'POST' && p === '/api/library/backfill-metas') {
-      if (!requireRoot(res)) return;
+      const root = requireRoot(res);
+      if (!root) return;
       try {
-        json(res, 200, { ok: true, ...backfillMissingMetas(root()), ...describe(root()) });
+        json(res, 200, { ok: true, ...backfillMissingMetas(root), ...describe(root) });
+      } catch (err) {
+        json(res, 400, { error: errText(err) });
+      }
+      return;
+    }
+
+    // 一键建立元数据：最小 meta → 规则补齐 → 有可用模型时再用模型识别剩下的（可暂停）
+    if (method === 'POST' && p === '/api/library/build-meta') {
+      const root = requireRoot(res);
+      if (!root) return;
+      try {
+        if (backfillJob.running) {
+          json(res, 409, { error: '上一批还没跑完', job: backfillJob });
+          return;
+        }
+        let llm = null;
+        try { llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined; } catch { llm = null; }
+        let pick = null;
+        if (llm && typeof llm.stream === 'function') {
+          try { pick = await pickNamingModel(ctx, llm); } catch { pick = null; }
+        }
+        json(res, 200, { ok: true, job: runBuildMetaJob(root, { llm: pick ? llm : null, pick }) });
       } catch (err) {
         json(res, 400, { error: errText(err) });
       }
@@ -2130,8 +2508,38 @@ if (method === 'GET' && p === '/api/platform/issues') {
       } catch {
         body = {};
       }
-      const platform = body.platform === 'ima' ? 'ima' : 'zotero';
       const asked = Array.isArray(body.items) ? body.items.filter((x) => x && x.topic && x.name) : [];
+      if (body.platform === 'obsidian') {
+        if (!isKnowledgeEnabled('obsidian')) {
+          json(res, 400, { error: 'Obsidian 没有启用' });
+          return;
+        }
+        const st = obsidianState();
+        if (!st.ready) {
+          json(res, 400, { error: st.vault.error || '还没有配置 Obsidian vault' });
+          return;
+        }
+        if (!asked.length) {
+          json(res, 400, { error: '没有要写入的文献' });
+          return;
+        }
+        const written = [];
+        const missing = [];
+        for (const it of asked) {
+          const p = listPapers(root, it.topic).find((x) => (x.name || x.stem + '.pdf') === it.name);
+          if (!p) { missing.push(it.name); continue; }
+          try {
+            const wr = await writeNote(root, it.topic, it.name, { vault: st.vault.path, settings: st.settings });
+            if (wr && wr.ok) written.push(it.name);
+            else missing.push(it.name + '：' + ((wr && wr.reason) || '写入失败'));
+          } catch (err) {
+            missing.push(it.name + '：' + errText(err));
+          }
+        }
+        json(res, 200, { ok: written.length > 0 || !asked.length, started: false, platform: 'obsidian', total: asked.length, written: written.length, failed: missing, ...describe(root) });
+        return;
+      }
+      const platform = body.platform === 'ima' ? 'ima' : 'zotero';
       if (platform === 'zotero') {
         if (!zoteroSettings().enabled) {
           json(res, 400, { error: 'Zotero 没有启用' });

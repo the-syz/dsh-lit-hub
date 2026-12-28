@@ -21,7 +21,7 @@
 | 组件 | 许可 | 位置 |
 | --- | --- | --- |
 | KaTeX | MIT | `vendor/paper-reader/reader/vendor/` |
-| PDF.js | Apache-2.0 | `vendor/paper-reader/reader/vendor/` |
+| PDF.js（含随包附带的 CMap、标准字体、ICC 配置与解码 wasm） | Apache-2.0；Foxit 字体 BSD；Liberation 字体 GPLv2 + 字体例外；ICC 配置 CC0 1.0；qcms MIT | `vendor/paper-reader/reader/vendor/` |
 
 ## 商标
 
