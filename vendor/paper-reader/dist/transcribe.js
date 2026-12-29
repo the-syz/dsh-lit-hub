@@ -12,6 +12,7 @@ import { statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { parseCloudMineru, parseLocalMineru, MineruError } from "./mineru.js";
 import { MINERU_DEFAULTS } from "./mineru-config.js";
+import { INDEX_TRANSCRIPT_ORIGIN, MAX_TRANSCRIPT_PAGES, isIndexGeneratedTranscriptMeta, findIndexTranscriptForRef, publishIndexTranscript } from '../../../dist/transcript-cache.js';
 /** 扫描件/文本过短信号：文本层过少，上层据此决定 MinerU 兜底。 */
 export class ShortTextError extends Error {
     constructor(message) {
@@ -178,36 +179,106 @@ export async function readTranscriptMeta(ref) {
 /** 读现有缓存 + 来源标记；txt 缺失返回 null。 */
 async function readCached(ref) {
     let text;
+    let hydratedPages = null;
     try {
         text = await readFile(ref.txtPath, 'utf8');
     }
     catch {
-        return null;
+        // sidecar 缺失时从本库全文索引的完整本地转录中恢复，并重新落成标准伴读缓存；
+        // 不联网、不 OCR、不重新抽取 PDF 文字层。
+        const hydrated = await hydrateTranscriptFromIndex(ref);
+        if (!hydrated)
+            return null;
+        text = hydrated.text;
+        hydratedPages = hydrated.pages;
     }
-    const pages = await readPages(ref);
+    const pages = (await readPages(ref)) ?? hydratedPages ?? null;
     let producer = 'legacy';
     let backend = null;
     let corrupted = false;
     try {
         const raw = JSON.parse(await readFile(ref.transcriptPath, 'utf8'));
         if (isRecord(raw)) {
-            const p = raw['producer'];
-            if (p === 'pdfjs' || p === 'mineru-local' || p === 'mineru-cloud')
-                producer = p;
-            const engine = isRecord(raw['engine']) ? raw['engine'] : null;
-            if (engine) {
-                if (typeof engine['backend'] === 'string')
-                    backend = engine['backend'];
-                else if (typeof engine['modelVersion'] === 'string')
-                    backend = engine['modelVersion'];
+            if (isIndexGeneratedTranscriptMeta(raw, text)) {
+                // 全文索引写出的标准缓存：与伴读 pdfjs 转录等价。
+                producer = 'pdfjs';
             }
-            const tb = isRecord(raw['text']) ? raw['text']['bytes'] : undefined;
-            if (typeof tb === 'number' && tb !== Buffer.byteLength(text, 'utf8'))
-                corrupted = true;
+            else if (raw['origin'] === INDEX_TRANSCRIPT_ORIGIN) {
+                // 索引生成后正文被外部 OCR/手工改写、但 .transcript.json 还是旧标记：
+                // 按外部文本（legacy）读取，绝不能用旧字节数把它判成损坏而拒绝。
+                producer = 'legacy';
+            }
+            else {
+                const p = raw['producer'];
+                if (p === 'pdfjs' || p === 'mineru-local' || p === 'mineru-cloud')
+                    producer = p;
+                const engine = isRecord(raw['engine']) ? raw['engine'] : null;
+                if (engine) {
+                    if (typeof engine['backend'] === 'string')
+                        backend = engine['backend'];
+                    else if (typeof engine['modelVersion'] === 'string')
+                        backend = engine['modelVersion'];
+                }
+                const tb = isRecord(raw['text']) ? raw['text']['bytes'] : undefined;
+                if (typeof tb === 'number' && tb !== Buffer.byteLength(text, 'utf8'))
+                    corrupted = true;
+            }
         }
     }
     catch { /* transcript.json 缺失/损坏 → legacy，不判损坏 */ }
     return { text, pages, producer, backend, corrupted };
+}
+/** 旧缓存兼容：仅取 PDF 总页数（不解码正文），用于确认索引覆盖全部页面。 */
+async function pdfPageCount(pdfPath) {
+    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const data = new Uint8Array(await readFile(pdfPath));
+    const loadingTask = getDocument({ data, disableFontFace: true, verbosity: 0 });
+    const doc = await loadingTask.promise;
+    try {
+        return doc.numPages;
+    }
+    finally {
+        await loadingTask.destroy();
+    }
+}
+/**
+ * 从本库全文索引找回完整转录并写成标准 sidecar。
+ * 旧版索引没有 complete/pageCount：先核对 PDF 实际页数（且不超过 500 页）才恢复；
+ * PDF 已替换（哈希不符）、只抽了部分页面、空文本、失败记录一律不恢复。
+ */
+async function hydrateTranscriptFromIndex(ref) {
+    const hit = findIndexTranscriptForRef(ref);
+    if (!hit)
+        return null;
+    let pageCount = hit.pageCount;
+    if (!hit.complete) {
+        try {
+            pageCount = await pdfPageCount(ref.pdfPath);
+        }
+        catch {
+            return null;
+        }
+        if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > MAX_TRANSCRIPT_PAGES)
+            return null;
+    }
+    if (hit.spans.some((s) => s.page > pageCount))
+        return null;
+    let pages = hit.spans;
+    // 若在读取索引期间别的写入者已经产出 sidecar，不覆盖它；直接返回磁盘上的现有内容。
+    let existing = null;
+    try {
+        existing = await readFile(ref.txtPath, 'utf8');
+    }
+    catch { /* still missing */ }
+    if (existing !== null)
+        return { text: existing, pages: (await readPages(ref)) ?? pages };
+    try {
+        const published = publishIndexTranscript(ref, { text: hit.text, spans: pages, pageCount });
+        if (published)
+            pages = published.pages;
+    }
+    catch { /* 写盘失败（只读盘/网盘占用）仍允许本次直接使用内存里的索引转录 */ }
+    return { text: hit.text, pages };
 }
 /**
  * 转录一篇文献：缓存优先（来源语义见 §8），否则按 source/mode 选引擎解析并落盘。
@@ -466,7 +537,7 @@ export async function readTranscript(ref) {
         return { text, pages: await readPages(ref) };
     }
     catch {
-        return null;
+        return await hydrateTranscriptFromIndex(ref);
     }
 }
 /** 转录缓存大小（供外部快速判断，保留 v1.2.0 语义）。 */

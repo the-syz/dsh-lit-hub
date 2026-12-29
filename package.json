@@ -1,6 +1,6 @@
 {
   "name": "dsh-lit-hub",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "module",
   "description": "DeepSeek Harness 的文献库插件：本地 PDF 库、收件箱整理、内置阅读与伴读、Zotero / IMA / Obsidian 同步与引用导出",
   "license": "MIT",

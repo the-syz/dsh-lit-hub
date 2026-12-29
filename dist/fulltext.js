@@ -15,6 +15,9 @@ import { extractPages } from './parse.js';
 import { writeAtomic } from './fsutil.js';
 import { expandQuery, loadGlossary } from './glossary.js';
 import { extractLightPaper, isLightEnabled, getLightProgress } from './mineru-light.js';
+import { docKey, isIndexGeneratedTranscriptMeta, publishIndexTranscript } from './transcript-cache.js';
+
+export { docKey };
 
 const DOCS_FILE = 'docs.json';
 const TOKENS_FILE = 'tokens.json';
@@ -31,10 +34,6 @@ export function ftDir(root) {
 
 export function isFulltextBuilt(root) {
   return !!root && existsSync(join(ftDir(root), DOCS_FILE));
-}
-
-export function docKey(topic, stem) {
-  return createHash('sha1').update(topic + '/' + stem, 'utf8').digest('hex').slice(0, 16);
 }
 
 function readJson(file, fallback) {
@@ -142,9 +141,14 @@ function readExistingText(dir, stem) {
         if (raw && Array.isArray(raw.pages)) spans = raw.pages;
       } catch { /* 没有页码表：整篇算第 1 页 */ }
       if (text && text.trim()) {
-        // 轻量解析也会写同一套 .txt/.pages.json；旁边有它的元信息时标为 mineru-light 便于区分来源。
-        const source = existsSync(join(dir, stem + '.mineru-light.json')) ? 'mineru-light' : 'transcript';
-        return { text, spans, source, reason: null, sidecar: sidecarSignature(dir, stem, 'txt') };
+        // 全文索引自己按标准约定写出的 sidecar 不算外部 OCR 更新；
+        // 正文被外部改写过（哈希不匹配）则照常按外部 transcript 读取。
+        const meta = readJson(join(dir, stem + '.transcript.json'), null);
+        if (!isIndexGeneratedTranscriptMeta(meta, text)) {
+          // 轻量解析也会写同一套 .txt/.pages.json；旁边有它的元信息时标为 mineru-light 便于区分来源。
+          const source = existsSync(join(dir, stem + '.mineru-light.json')) ? 'mineru-light' : 'transcript';
+          return { text, spans, source, reason: null, sidecar: sidecarSignature(dir, stem, 'txt') };
+        }
       }
     } catch { /* fall through */ }
   }
@@ -186,7 +190,32 @@ async function extractDoc(root, topic, paper) {
       spans.push({ page: i + 1, start, end: text.length });
     }
   }
-  if (text.trim()) return { text, spans, source: 'pdf', reason: null, sidecar: null };
+  if (text.trim()) {
+    // 完整覆盖全部页面的本地 PDF 文字层，同时写成伴读标准缓存（.txt/.pages.json/.transcript.json）。
+    // .minerU.md 等富产物不在这里动；失败、空文本、过短或只抽了部分页的内容绝不落盘。
+    const totalPages = r && Number.isInteger(r.total) ? r.total : 0;
+    const complete = !!(r && Array.isArray(r.pages) && totalPages > 0 && r.pages.length === totalPages);
+    let sidecar = null;
+    if (complete) {
+      try {
+        const published = publishIndexTranscript({
+          txtPath: join(dir, stem + '.txt'),
+          pagesPath: join(dir, stem + '.pages.json'),
+          transcriptPath: join(dir, stem + '.transcript.json'),
+        }, { text, spans, pageCount: totalPages });
+        if (published) sidecar = sidecarSignature(dir, stem, 'txt');
+      } catch { /* 写盘失败不阻断索引本身 */ }
+    }
+    return {
+      text,
+      spans,
+      source: 'pdf',
+      reason: null,
+      sidecar,
+      complete,
+      pageCount: complete ? totalPages : null,
+    };
+  }
   // 本地抽不到文字（扫描件 / 加密 / 读不出）时，开着「MinerU 轻量解析」就自动转云端免费识别
   const localReason = localFailure || (r && r.reason) || 'no-text';
   if (isLightEnabled()) {
@@ -365,6 +394,10 @@ export async function buildFulltextIndex(root, options = {}) {
       try {
         const ex = await extractDoc(root, p.topic, p);
         entry = { text: ex.text || '', spans: ex.spans || [], source: ex.source || 'pdf', reason: ex.reason || null, sidecar: ex.sidecar || null };
+        if (typeof ex.complete === 'boolean') {
+          entry.complete = ex.complete;
+          if (Number.isInteger(ex.pageCount)) entry.pageCount = ex.pageCount;
+        }
         writeAtomic(textFile, JSON.stringify(entry));
       } catch (err) {
         entry = { text: '', spans: [], source: 'failed', reason: String((err && err.message) || err), sidecar: null };
@@ -386,6 +419,8 @@ export async function buildFulltextIndex(root, options = {}) {
         chars: text.length,
         source: entry.source || '',
         sidecar: entry.sidecar || null,
+        ...(typeof entry.complete === 'boolean' ? { complete: entry.complete } : {}),
+        ...(Number.isInteger(entry.pageCount) ? { pageCount: entry.pageCount } : {}),
         failed: !ok,
         reason: ok ? null : (entry.reason || 'no-text'),
         _text: text,

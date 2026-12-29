@@ -309,12 +309,13 @@ export function listTopicTree(dataDir, root) {
         return [build(root)];
     return listTopics(dataDir).map((t) => build(t));
 }
-function refFor(topic, name, pdfPath) {
+function refFor(topic, name, pdfPath, dataDir) {
     const base = pdfPath.slice(0, -extname(pdfPath).length);
     return {
         topic,
         name,
         pdfPath,
+        ...(dataDir ? { dataDir: resolve(dataDir) } : {}),
         txtPath: base + '.txt',
         pagesPath: base + '.pages.json',
         transcriptPath: base + '.transcript.json',
@@ -347,11 +348,11 @@ export function resolvePaper(dataDir, args) {
         if (basename(parent) === name && isInside(root, grand)) {
             const rel = grand === root ? '' : grand.slice(root.length + 1).split(sep).join('/');
             if (rel)
-                return refFor(rel, name, abs);
+                return refFor(rel, name, abs, root);
         }
         // 库外任意 PDF（transcribe_pdf 的 path 入口）与旧布局路径：沿用历史口径（专题 = 父目录名），
         // 产物落在 PDF 旁边。**只读语义**：不会据此创建论文文件夹（迁移负责布局收口）。
-        return refFor(basename(parent), name, abs);
+        return refFor(basename(parent), name, abs, root);
     }
     if (!args.name)
         throw new Error('需要 path 或 name 参数定位文献');
@@ -367,7 +368,7 @@ export function resolvePaper(dataDir, args) {
     const hit = candidates[0];
     const args2 = { topic: hit.topic, name: hit.name };
     void args2;
-    return refFor(hit.topic, hit.name, paperPdfPath(dataDir, hit.topic, hit.name));
+    return refFor(hit.topic, hit.name, paperPdfPath(dataDir, hit.topic, hit.name), dataDir);
 }
 /** 转录缓存是否可用（存在且非空）。 */
 export function transcriptCached(ref) {
@@ -509,17 +510,7 @@ export function resolveUploadTopic(dataDir, topic) {
 /** 构造文献引用（不做存在性校验；给只按路径判定的调用方用，如翻译 busy 检查）。 */
 export function paperRefFor(dataDir, topic, name) {
     const pdfPath = paperPdfPath(dataDir, topic, name);
-    const base = pdfPath.slice(0, -'.pdf'.length);
-    return {
-        topic,
-        name,
-        pdfPath,
-        txtPath: base + '.txt',
-        pagesPath: base + '.pages.json',
-        transcriptPath: base + '.transcript.json',
-        mineruMdPath: base + '.mineru.md',
-        mineruJsonPath: base + '.mineru.json',
-    };
+    return refFor(topic, name, pdfPath, dataDir);
 }
 // ═══════════════════════════════════════════════════════════════════════════
 // 兼容适配器（薄壳）：只为上游 6 个 `library-*.test.mjs` 与老调用方保留上游的

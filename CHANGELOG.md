@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 — 2026-12-29
+
+### 新增
+
+- 索引与伴读共用一份转录缓存：伴读阅读 / 翻译 / 生词 / 全文检索时，若文献索引里已有完整且文字内容与当前 PDF（SHA256）一致的转录，就直接还原为缓存，不再重复抽 PDF 或 OCR；之后缺失的 `.txt` / `.mineru.md` / `.pages.json` 可由索引恢复，仍可单独删除 sidecar 而保留索引。索引尚未建立或正在补齐时照常实时转录；索引文本被截断、索引自写 sidecar 已失效或 PDF 已变化时自动回退，不把坏缓存交给伴读。
+- 新增 `dist/transcript-cache.js` 与 `test/transcript-cache-test.mjs`，真实 PDF 临时副本已验证索引抽取、删除伴读 sidecar 后还原文本与页码一致；`npm run check` 48/48 通过。版本升至 `1.3.0`。
+
+### 变更
+
+- 伴读转录缓存格式兼容旧版：缓存元信息新增 `origin`（`dsh-lit-hub-index` / `dsh-lit-hub-reader` / `external`），旧缓存无标记按外部 / 旧版缓存处理；阅读器内修改 PDF 附近的 `.txt` 仍优先生效。
+
 ## 1.2.0 — 2026-12-29
 
 适配 DeepSeek Harness 0.4（已在 `0.4.0-rc.1` 上验证加载与核心接口），继续兼容 DSH 0.2.x / 0.3.x。
