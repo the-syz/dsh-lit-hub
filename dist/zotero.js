@@ -5,7 +5,7 @@ import { readMeta, writeMeta, listTopicDirs, listPapers } from './library.js';
 import { readLocalConfig, writeLocalConfig } from './config.js';
 
 const API = 'https://api.zotero.org';
-const UA = 'dsh-lit-hub/1.1.0';
+const UA = 'dsh-lit-hub/1.2.0';
 let lastCall = 0;
 
 export function zoteroSettings() {

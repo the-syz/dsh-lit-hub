@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0 — 2026-12-29
+
+适配 DeepSeek Harness 0.4（已在 `0.4.0-rc.1` 上验证加载与核心接口），继续兼容 DSH 0.2.x / 0.3.x。
+
+### 新增
+
+- `package.json` 与 `package-lock.json` 的 `@deepseek-ai/dsh-tools` peer 范围加入 `>=0.4.0-rc.1 <0.5.0-0`，并保留 0.2 / 0.3 分支；重新打包发布 1.2.0。
+- 新增 `test/dsh04-compat-test.mjs`：验证 0.4 下没有旧会话列表时能立即调用 `openSession` 并挂载阅读页签，同时覆盖旧版等待列表后打开的路径。
+
+### 修复
+
+- 伴读「对话 / 并排对话」在 DSH 0.4 下迟迟不切换会话：`uiWorkspace.sessions` 列表 API 已移除，旧代码空等约 6 秒后才尝试打开。现在检测到新版接口缺失列表时直接调用 `uiWorkspace.openSession(sessionId)`（`openSession` 会自行切换主视图并加载历史）；旧版 DSH 仍走原有「等会话进列表再打开」流程。
+
+### 变更
+
+- 客户端版本号与 Crossref / Zotero / 元数据补齐请求的 User-Agent 更新为 `1.2.0`；README 安装说明与兼容范围更新为支持 DSH 0.4.x。
+
 ## 1.1.0 — 2026-12-29
 
 文献管理插件的一次功能升级：设置全面自动应用、状态与逐篇操作统一折叠、索引增量补齐更准确，并接入 MinerU 免 Token 轻量 OCR、加密扫描件本地解密与索引 / 伴读 OCR 缓存复用。
