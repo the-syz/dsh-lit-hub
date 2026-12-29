@@ -10,8 +10,7 @@
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, normalize, resolve } from 'node:path';
-import { dshHome } from './config.js';
-import { INBOX_DIR } from './inbox.js';
+import { dshHome, resolveInboxDir } from './config.js';
 import { writeAtomic } from './fsutil.js';
 
 const PAPER_FETCH_SKILL = 'paper-fetch';
@@ -46,7 +45,7 @@ export function detectPaperFetch({ home = dshHome(), root } = {}) {
   }
 
   const inboxDir = config && typeof config.inbox_dir === 'string' ? config.inbox_dir : null;
-  const wanted = root ? join(root, INBOX_DIR) : null;
+  const wanted = root ? resolveInboxDir(root) : null;
   return {
     installed: true,
     dir,
@@ -78,7 +77,7 @@ export function syncInboxDir(root, { home = dshHome(), dryRun = false } = {}) {
   }
 
   try {
-    mkdirSync(resolve(root, INBOX_DIR), { recursive: true });
+    mkdirSync(resolveInboxDir(root), { recursive: true });
   } catch {
     /* 收件箱建不出来不阻塞改写，下次运行再补 */
   }

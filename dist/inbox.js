@@ -16,12 +16,13 @@ import { assertInside, classify, hubDir, isPaperPDF, listPapers, listTopicDirs, 
 import { topicMap } from './taxonomy.js';
 import { parsePaper } from './parse.js';
 import { mergedIndex, syncOne } from './zotero.js';
+import { resolveInboxDir } from './config.js';
 
 export const INBOX_DIR = '收件箱';
 export const RESERVED_TOPICS = new Set([INBOX_DIR]);
 
 export function inboxDir(root) {
-  return assertInside(root, join(root, INBOX_DIR));
+  return resolveInboxDir(root, INBOX_DIR);
 }
 
 export function ensureInbox(root) {
@@ -80,7 +81,7 @@ export async function indexHashes(root) {
 
 /** sha256 -> name for every document sitting in the inbox. */
 export async function inboxHashes(root) {
-  const dir = join(root, INBOX_DIR);
+  const dir = inboxDir(root);
   const out = new Map();
   let entries = [];
   try {
@@ -119,7 +120,7 @@ export function nextArchiveNo(root) {
 
 /** Loose PDFs sitting in the inbox, with a suggested topic for each. */
 export function listInbox(root) {
-  const dir = join(root, INBOX_DIR);
+  const dir = inboxDir(root);
   const cfg = readTaxonomyConfig(root);
   const taxonomy = topicMap(cfg);
   let entries = [];
@@ -157,7 +158,7 @@ export async function planRegister(root, items, options = {}) {
   const cfg = readTaxonomyConfig(root);
   const taxonomy = topicMap(cfg);
   const hashes = await indexHashes(root);
-  const dir = join(root, INBOX_DIR);
+  const dir = inboxDir(root);
   const rows = [];
   const seenNow = new Map();
   let counter = Number(nextArchiveNo(root));
@@ -260,7 +261,7 @@ export async function applyPlan(root, rows, options = {}) {
       continue;
     }
     const name = basename(String(row.name || ''));
-    const src = join(root, INBOX_DIR, name);
+    const src = join(inboxDir(root), name);
     if (!name || !existsSync(src)) {
       results.push({ ...row, action: 'skip', reason: '文件不存在' });
       continue;
@@ -305,7 +306,7 @@ export async function applyPlan(root, rows, options = {}) {
           topic,
           category: taxonomy[topic] ?? '其他',
           local_path: topic + '/' + fileName,
-          source_path: INBOX_DIR + '/' + name,
+          source_path: inboxDir(root).replace(/\\/g, '/') + '/' + name,
           added_at: new Date().toISOString(),
         },
         reading: { study: null },
@@ -368,7 +369,7 @@ export async function applyRegister(root, items, options = {}) {
 
 /** Move inbox files into .hub/trash/<date>/ — recoverable, unlike a hard delete. */
 export function deleteInbox(root, names) {
-  const dir = join(root, INBOX_DIR);
+  const dir = inboxDir(root);
   const date = new Date().toISOString().slice(0, 10);
   const target = join(hubDir(root), 'trash', date);
   mkdirSync(target, { recursive: true });
@@ -389,7 +390,7 @@ export function deleteInbox(root, names) {
 }
 
 export function ignoreInbox(root, names) {
-  const dir = join(root, INBOX_DIR);
+  const dir = inboxDir(root);
   const date = new Date().toISOString().slice(0, 10);
   const target = join(hubDir(root), 'ignored', date);
   mkdirSync(target, { recursive: true });

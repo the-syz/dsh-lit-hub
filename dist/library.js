@@ -12,6 +12,7 @@ import { readdirSync, readFileSync, statSync, existsSync, writeFileSync, mkdirSy
 import { createHash } from 'node:crypto';
 import { join, resolve, dirname, relative, isAbsolute } from 'node:path';
 import { writeAtomic } from './fsutil.js';
+import { resolveInboxDir } from './config.js';
 
 import {
   FLAT_CATEGORY,
@@ -169,8 +170,11 @@ export function assertInside(root, target) {
 const RESERVED_TOPICS = new Set(['收件箱']);
 
 export function listTopicDirs(root) {
+  let inbox = '';
+  try { inbox = resolve(String(resolveInboxDir(root) || '')); } catch { inbox = ''; }
+  const samePath = (a, b) => a.toLowerCase() === b.toLowerCase();
   return readdirSync(root, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !RESERVED_TOPICS.has(e.name))
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !RESERVED_TOPICS.has(e.name) && !(inbox && samePath(resolve(root, e.name), inbox)))
     .map((e) => e.name)
     .sort((a, b) => a.localeCompare(b, 'zh-CN'));
 }

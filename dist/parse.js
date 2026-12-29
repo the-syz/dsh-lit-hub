@@ -108,7 +108,7 @@ export async function crossref(doi, fetchImpl = globalThis.fetch) {
   try {
     const url = 'https://api.crossref.org/works/' + encodeURIComponent(doi);
     const res = await fetchImpl(url, {
-      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.3.0 (mailto:noreply@example.com)' },
+      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.4.0 (mailto:noreply@example.com)' },
       signal: AbortSignal.timeout(CROSSREF_TIMEOUT),
     });
     if (!res.ok) return null;
@@ -203,7 +203,7 @@ async function crossrefSearch(query, fetchImpl = globalThis.fetch) {
   try {
     const url = 'https://api.crossref.org/works?rows=3&select=DOI,title,author,issued,container-title&query.bibliographic=' + encodeURIComponent(q);
     const res = await fetchImpl(url, {
-      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.3.0 (mailto:noreply@example.com)' },
+      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.4.0 (mailto:noreply@example.com)' },
       signal: AbortSignal.timeout(CROSSREF_TIMEOUT),
     });
     if (!res.ok) return null;
@@ -268,20 +268,24 @@ function cleanTitle(t) {
   return out.replace(/\s+/g, ' ').trim();
 }
 
-function titleFromText(text) {
+export function titleFromText(text) {
   const lines = String(text || '')
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l.length >= 12 && l.length <= 220 && !/^\d+$/.test(l));
+    .filter((l) => l.length >= 6 && l.length <= 220 && !/^[\d\s.,;:()\[\]-]+$/.test(l));
   const isAuthorLine = (l) =>
     /,$/.test(l) ||
     /^([A-Z]\.\s*)?[A-Z][a-z]+\s+(and|&)\s+([A-Z]\.\s*)?[A-Z][a-z]+,?$/.test(l) ||
     /^(university|department|institute|school of|faculty)/i.test(l);
   for (const line of lines.slice(0, 14)) {
-    if (/^(abstract|keywords|introduction|received|accepted|available online|doi|©|copyright)/i.test(line)) continue;
+    if (/^(abstract|keywords|introduction|received|accepted|available online|doi|©|copyright|摘要|关键词|中图分类号|文章编号)/i.test(line)) continue;
     if (JOURNALISH.test(line) && line.length < 90) continue;
     if (isAuthorLine(line)) continue;
-    if (line.split(/\s+/).length < 3) continue;
+    const cjk = (line.match(/[\u3400-\u9fff]/g) || []).length;
+    const singleWordTitle = /^[A-Za-z][A-Za-z]{5,}$/.test(line);
+    if (line.split(/\s+/).length < 3 && cjk < 6 && !singleWordTitle) continue;
+    // 常见页眉/出版前声明，不是论文标题
+    if (/^(research article|review article|original article|short communication|contents lists available|journal homepage|www\.)/i.test(line)) continue;
     return cleanTitle(line);
   }
   return null;

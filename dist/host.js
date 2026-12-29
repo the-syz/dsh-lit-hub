@@ -2,9 +2,9 @@
 // host web server, so the browser half talks to it with same-origin fetches.
 import { spawn } from 'node:child_process';
 import { existsSync, appendFileSync, mkdirSync, createWriteStream, unlinkSync, readFileSync, renameSync } from 'node:fs';
-import { normalize, join, dirname, basename } from 'node:path';
+import { normalize, join, dirname, basename, resolve, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
-import { applyPlan, applyRegister, deleteInbox, ensureInbox, ignoreInbox, inboxHashes, indexHashes, listInbox, planRegister, sha256File } from './inbox.js';
+import { applyPlan, applyRegister, deleteInbox, ensureInbox, ignoreInbox, inboxDir, inboxHashes, indexHashes, listInbox, planRegister, sha256File } from './inbox.js';
 import { addableKnowledgeBases, auditIma, findIndexNote, imaCredentials, imaIssues, imaPending, imaSettings, markAudited, markExisting, saveImaSettings, testConnection as imaTestConnection, uploadMany } from './ima.js';
 
 function clientLogPath() {
@@ -24,7 +24,7 @@ function appendClientLog(level, msg) {
 import { writeLocalConfig, readLocalConfig, resolveLibraryRoot, localConfigPath } from './config.js';
 import { scanLibrary, preflight, cleanOrphanMetas, backfillMissingMetas, readTaxonomyConfig, renameTopic, suggestKeywords, writeTaxonomy, writeTaxonomyConfig, hubDir, relinkMetas, listPapers, listTopicDirs } from './library.js';
 import { getSecret, setSecret, secretStatus, importFromEnv } from './secrets.js';
-import { deletePaper, manualUpload, movePaper, paperInfo, resolvePaperFile, topicNames } from './paperops.js';
+import { deletePaper, manualUpload, movePaper, paperInfo, renamePaperToTitle, resolvePaperFile, topicNames } from './paperops.js';
 import { decidePaper } from './decide.js';
 import { enabledPlatforms, isKnowledgeEnabled, isReferenceEnabled, platformList, readPlatformState, setIndexEnabled, setKnowledgeEnabled, setReferenceType } from './platforms.js';
 import { zoteroSettings, saveZoteroSettings, testConnection, listCollections, pushPaper, pendingPapers, buildRemoteIndex, matchAll, linkMany, unlinkedPapers, syncMany, issues, attachMissing } from './zotero.js';
@@ -124,6 +124,27 @@ function openExternal(target) {
     }
     const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
     const child = spawn(cmd, [String(target)], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Open the containing folder in the OS file manager, selecting the file when supported. */
+function showInFolder(target) {
+  try {
+    if (process.platform === 'win32') {
+      const p = String(target).replace(/\//g, '\\');
+      const child = spawn('explorer.exe', ['/select,', p], { detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', () => {});
+      child.unref();
+      return true;
+    }
+    const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
+    const args = process.platform === 'darwin' ? ['-R', String(target)] : [dirname(String(target))];
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
     child.on('error', () => {});
     child.unref();
     return true;
@@ -1088,7 +1109,7 @@ export function registerRoutes(ctx, config) {
           imaPendingCount = null;
         }
       }
-      json(res, 200, { ...describe(root), inbox, zoteroPending, zoteroAuto: autoSync, imaPending: imaPendingCount, imaJob, imaAuto: imaSettings(), configPath: localConfigPath(), jobs: jobsBrief(root, { autoSync, zoteroJob, imaJob }) });
+      json(res, 200, { ...describe(root), inboxPath: root ? inboxDir(root) : null, inbox, zoteroPending, zoteroAuto: autoSync, imaPending: imaPendingCount, imaJob, imaAuto: imaSettings(), configPath: localConfigPath(), jobs: jobsBrief(root, { autoSync, zoteroJob, imaJob }) });
       return;
     }
 
@@ -1116,12 +1137,41 @@ export function registerRoutes(ctx, config) {
       }
       writeLocalConfig({ libraryRoot: target, adoptedAt: new Date().toISOString() });
       try {
+        ensureInbox(target);
         const pf = syncInboxDir(target);
         if (pf.updated) appendClientLog('info', 'paper-fetch inbox_dir → ' + pf.to);
       } catch (err) {
         appendClientLog('warn', 'paper-fetch sync failed: ' + String(err?.message || err));
       }
       json(res, 200, describe(target));
+      return;
+    }
+
+    if (method === 'POST' && p === '/api/settings/inbox') {
+      const root = requireRoot(res);
+      if (!root) return;
+      const previous = readLocalConfig();
+      const body = await readBody(req);
+      const raw = typeof body.path === 'string' ? body.path.trim().replace(/^"|"$/g, '') : '';
+      if (!raw) {
+        writeLocalConfig({ inboxDir: undefined, inboxLibraryRoot: undefined });
+      } else {
+        const target = isAbsolute(raw) ? resolve(raw) : resolve(root, raw);
+        if (target.toLowerCase() === resolve(root).toLowerCase()) {
+          json(res, 400, { error: '收件箱不能与文献库根目录相同' });
+          return;
+        }
+        writeLocalConfig({ inboxDir: target, inboxLibraryRoot: root });
+      }
+      try {
+        ensureInbox(root);
+        const pf = syncInboxDir(root);
+        if (pf.updated) appendClientLog('info', 'paper-fetch inbox_dir → ' + pf.to);
+        json(res, 200, { ok: true, inboxPath: inboxDir(root) });
+      } catch (err) {
+        writeLocalConfig({ inboxDir: previous.inboxDir, inboxLibraryRoot: previous.inboxLibraryRoot });
+        json(res, 400, { error: '无法创建收件箱：' + errText(err) });
+      }
       return;
     }
 
@@ -1253,7 +1303,7 @@ export function registerRoutes(ctx, config) {
     if (method === 'GET' && p === '/api/inbox') {
       const root = requireRoot(res);
       if (!root) return;
-      json(res, 200, { items: listInbox(root), dir: '收件箱' });
+      json(res, 200, { items: listInbox(root), dir: inboxDir(root) });
       return;
     }
 
@@ -1261,7 +1311,7 @@ export function registerRoutes(ctx, config) {
       const root = requireRoot(res);
       if (!root) return;
       ensureInbox(root);
-      json(res, 200, { ok: true, dir: join(root, '收件箱') });
+      json(res, 200, { ok: true, dir: inboxDir(root) });
       return;
     }
 
@@ -1343,6 +1393,58 @@ export function registerRoutes(ctx, config) {
       } catch (err) {
         json(res, 500, { error: errText(err) });
       }
+      return;
+    }
+
+    if (method === 'POST' && p === '/api/paper/open-folder') {
+      const root = requireRoot(res);
+      if (!root) return;
+      const body = await readBody(req);
+      const topic = String(body.topic || '');
+      const name = String(body.name || '');
+      if (!topic || !name) {
+        json(res, 400, { error: '缺少 topic / name' });
+        return;
+      }
+      try {
+        const file = resolvePaperFile(root, topic, name);
+        if (!file) {
+          json(res, 404, { error: '找不到这篇文献' });
+          return;
+        }
+        const full = join(root, topic, file);
+        showInFolder(full);
+        json(res, 200, { ok: true, path: full, dir: join(root, topic) });
+      } catch (err) {
+        json(res, 500, { error: errText(err) });
+      }
+      return;
+    }
+
+    if (method === 'POST' && p === '/api/paper/rename') {
+      const root = requireRoot(res);
+      if (!root) return;
+      const body = await readBody(req);
+      const topic = String(body.topic || '');
+      const name = String(body.name || '');
+      try {
+        const result = renamePaperToTitle(root, topic, name);
+        json(res, result.ok ? 200 : 400, result);
+      } catch (err) {
+        json(res, 400, { ok: false, error: errText(err) });
+      }
+      return;
+    }
+
+    if (method === 'POST' && p === '/api/library/open-folder') {
+      const root = requireRoot(res);
+      if (!root) return;
+      if (!existsSync(root)) {
+        json(res, 404, { error: '文献库目录不存在' });
+        return;
+      }
+      openExternal(root);
+      json(res, 200, { ok: true, path: root });
       return;
     }
 
@@ -2804,6 +2906,7 @@ if (method === 'GET' && p === '/api/platform/issues') {
         if (!root) return;
         const r = runCleanup(root, {});
         if (r.removed.length) appendClientLog('info', 'retention 清理 ' + r.removed.length + ' 个目录，释放 ' + formatBytes(r.freed));
+        try { ensureInbox(root); } catch (err) { appendClientLog('warn', 'ensure inbox failed: ' + String(err?.message || err)); }
         const pf = syncInboxDir(root);
         if (pf.updated) appendClientLog('info', 'paper-fetch inbox_dir → ' + pf.to);
         else if (pf.error) appendClientLog('warn', 'paper-fetch 配置读取失败，未改写：' + pf.error);

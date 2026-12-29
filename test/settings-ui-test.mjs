@@ -203,5 +203,20 @@ console.log('设置内的进度条与逐篇操作');
   ok(issues.includes('d.progress') && issues.includes('正在补齐全文索引'), '状态浮层的索引面板用候选进度并显示当前阶段');
 }
 
+console.log('文献库位置、内容建库与论文菜单');
+{
+  const inbox = srcTextOf('InboxLocationSetting');
+  ok(inbox.includes("api('/api/settings/inbox'") && inbox.includes('useAutoApply') && inbox.includes('恢复默认位置'), '收件箱位置自动应用并支持选择/恢复默认');
+  ok(!inbox.includes('保存更改') && !inbox.includes('保存设置'), '收件箱位置没有手动保存按钮');
+  ok(srcTextOf('LitHubSettings').includes('InboxLocationSetting'), '收件箱位置位于设置 → 文献库');
+  const page = srcTextOf('LitHubPage');
+  ok(page.includes("api('/api/library/open-folder'") && page.includes('打开文献库位置'), '文献库标题区可打开文献库位置');
+  const menu = srcTextOf('PaperMenu');
+  ok(menu.includes('打开论文所在位置') && menu.includes("api('/api/paper/open-folder'"), '论文菜单可打开论文所在位置');
+  ok(menu.includes('按论文标题重命名文件') && menu.includes("api('/api/paper/rename'"), '论文菜单可按论文标题重命名并保留编号');
+  const wiz = srcTextOf('OnboardingWizard');
+  ok(wiz.includes('读取 PDF 内容') && wiz.includes('按论文标题重命名') && !wiz.includes('按文件标题建库'), '建库向导说明按 PDF 内容提题、聚类与重命名');
+}
+
 if (failed) { console.error(`\n${failed} 项失败`); process.exit(1); }
 console.log('\nall settings-ui checks passed');

@@ -7,7 +7,7 @@
 // version-controlled profile directory.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { writeAtomic } from './fsutil.js';
 
 export function dshHome() {
@@ -42,3 +42,24 @@ export function resolveLibraryRoot(config) {
   const stored = readLocalConfig().libraryRoot;
   return typeof stored === 'string' && stored.trim() ? stored.trim() : null;
 }
+
+/**
+ * Resolve the inbox path. Default: <library>/收件箱. A user-chosen path is stored
+ * machine-locally (it may live on another disk) and is always created on demand.
+ */
+export function resolveInboxDir(root, inbox = INBOX_DIR) {
+  if (!root) return null;
+  const local = readLocalConfig();
+  const configured = local.inboxDir;
+  if (typeof configured === 'string' && configured.trim()) {
+    const value = configured.trim();
+    const boundRoot = typeof local.inboxLibraryRoot === 'string' && local.inboxLibraryRoot.trim() ? local.inboxLibraryRoot.trim() : '';
+    const norm = (p) => (process.platform === 'win32' ? String(resolve(p)).toLowerCase() : resolve(p));
+    if (!boundRoot || norm(boundRoot) === norm(root)) {
+      return isAbsolute(value) ? resolve(value) : resolve(root, value);
+    }
+  }
+  return resolve(root, inbox);
+}
+
+export const INBOX_DIR = '收件箱';

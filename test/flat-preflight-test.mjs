@@ -90,7 +90,12 @@ ok(state.status === 200 && state.body.needsOrganize === true && state.body.flatC
 // 纳管后直接走一遍「散装 → 生成分组方案 → 确认应用」，文件应全部离开根目录。
 const proposed = await call('POST', '/api/organize/propose', { mode: 'flat' });
 ok(proposed.status === 200 && proposed.body.ok && proposed.body.started === true, 'organize/propose: 已启动');
-const job = await call('GET', '/api/organize/job');
+let job = null;
+for (let i = 0; i < 200; i += 1) {
+  job = await call('GET', '/api/organize/job');
+  if (!job.body.job?.running) break;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+}
 ok(job.status === 200 && job.body.job && job.body.job.running === false && !job.body.job.error, 'organize/job: 方案生成完成 ' + JSON.stringify(job.body && job.body.job));
 const gotPlan = await call('GET', '/api/organize/plan');
 const plan = gotPlan.body.plan;

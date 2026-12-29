@@ -177,3 +177,53 @@ export function movePaper(root, topic, name, toTopic) {
 export function topicNames(root) {
   return listTopicDirs(root).filter((t) => t !== '收件箱').sort();
 }
+
+/** Turn a paper title into a portable local filename stem (without archive number / .pdf). */
+export function cleanPaperTitleForFile(title) {
+  let stem = String(title || '')
+    .replace(/[\u0000-\u001f<>:"/\\|?*]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .trim();
+  if (stem.length > 110) stem = stem.slice(0, 110).trim();
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) stem = stem + '_';
+  return stem || '未命名文献';
+}
+
+/** Rename one paper's local PDF to its extracted paper title, keeping its archive number and sidecars. */
+export function renamePaperToTitle(root, topic, name) {
+  const file = resolvePaperFile(root, topic, name);
+  if (!file) return { ok: false, error: '找不到这篇文献' };
+  const dir = join(root, topic);
+  const meta = readMeta(root, topic, file) || {};
+  const title = String(meta.identity?.title || '').trim();
+  if (!title) return { ok: false, error: '这篇文献还没有提取到论文标题，请先补齐元数据' };
+  const oldStem = file.replace(/\.pdf$/i, '');
+  const m = oldStem.match(/^(\d+)(?:\s*[-_.、]\s*)?/);
+  const no = String(meta.archive?.archive_no || (m ? m[1] : '') || '').trim();
+  const titleStem = cleanPaperTitleForFile(title);
+  const newFile = (no ? no + '-' : '') + titleStem + '.pdf';
+  if (newFile === file) return { ok: true, renamed: false, name: file, title, topic };
+  if (existsSync(join(dir, newFile))) return { ok: false, error: '专题里已有同名文件：' + newFile };
+  renameSync(join(dir, file), join(dir, newFile));
+  const newStem = newFile.replace(/\.pdf$/i, '');
+  let entries = [];
+  try { entries = readdirSync(dir); } catch { entries = []; }
+  for (const entry of entries) {
+    if (entry === newFile || entry === file) continue;
+    let suffix = '';
+    if (entry.startsWith(oldStem + '.')) suffix = entry.slice(oldStem.length);
+    else if (new RegExp('^' + oldStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-(en|zh|dual)\\.pdf$', 'i').test(entry)) suffix = entry.slice(oldStem.length);
+    if (!suffix) continue;
+    const dest = newStem + suffix;
+    if (existsSync(join(dir, dest))) continue;
+    try { renameSync(join(dir, entry), join(dir, dest)); } catch { /* 附属文件挪不动不影响 PDF */ }
+  }
+  meta.archive = meta.archive || {};
+  meta.archive.archive_no = no || meta.archive.archive_no || null;
+  meta.archive.local_path = `${topic}/${newFile}`.replace(/\\/g, '/');
+  meta.archive.title_renamed_from = file;
+  meta.archive.title_renamed_at = new Date().toISOString();
+  writeMeta(root, topic, newFile, meta);
+  return { ok: true, renamed: true, from: file, name: newFile, title, topic };
+}

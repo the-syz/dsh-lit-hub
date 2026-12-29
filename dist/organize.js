@@ -30,6 +30,8 @@ import {
   writeTaxonomyConfig,
 } from './library.js';
 import { classify, keywordCandidates } from './taxonomy.js';
+import { baseNameTitle, extractPages, titleFromText } from './parse.js';
+import { cleanPaperTitleForFile } from './paperops.js';
 
 export const UNFILED_TOPIC = '未分类';
 const MAX_GROUPS = 7;
@@ -137,7 +139,7 @@ function centroid(vectors) {
 
 /** k-means（余弦），返回按大小降序的 [{ idxs }]。 */
 export function clusterItems(items, { maxGroups = MAX_GROUPS } = {}) {
-  const docs = items.map((it) => tokensOf(`${it.title ?? ''} ${it.venue ?? ''}`));
+  const docs = items.map((it) => tokensOf(`${it.title ?? ''} ${it.title ?? ''} ${it.venue ?? ''} ${it.content ?? ''}`));
   const n = docs.length;
   if (!n) return [];
   if (n <= 3) return [{ idxs: docs.map((_, i) => i) }];
@@ -200,7 +202,10 @@ export function clusterItems(items, { maxGroups = MAX_GROUPS } = {}) {
 
 function groupHints(items, idxs) {
   const titles = idxs.map((i) => items[i].title ?? '');
-  return { count: idxs.length, titles: titles.slice(0, 6), keywords: keywordCandidates(titles, { max: 8, minCount: 2 }) };
+  const snippets = idxs.slice(0, 2)
+    .map((i) => String(items[i].content ?? '').replace(/\s+/g, ' ').trim().slice(0, 260))
+    .filter(Boolean);
+  return { count: idxs.length, titles: titles.slice(0, 6), snippets, keywords: keywordCandidates(titles, { max: 8, minCount: 2 }) };
 }
 
 /** 自动生成的专题名最多保留的字数（按字符计数，中文一字算一个）。 */
@@ -300,26 +305,99 @@ export function discardPlan(root) {
   return { ok: true };
 }
 
-/** 出方案：聚类 →（可选）模型起名 → 关键词规则优先、聚类兜底分派。 */
+function archiveNoOf(name) {
+  const m = String(name || '').match(/^(\d{1,6})(?:\s*[-_.、]\s*)?/);
+  return m ? m[1] : '';
+}
+
+/** Suffix for files that belong to the same paper: `<stem>.txt`, `<stem>.meta.json`, `<stem>-en.pdf` … */
+function sidecarSuffix(entry, stem) {
+  if (!entry || !stem) return '';
+  if (entry.startsWith(stem + '.')) return entry.slice(stem.length);
+  const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp('^' + esc + '-(en|zh|dual)\\.pdf$', 'i').test(entry)) return entry.slice(stem.length);
+  return '';
+}
+
+/** Read the opening pages of a PDF: the paper title and text are what we cluster on, never the download filename. */
+async function readPaperContent(fullPath, fileName) {
+  const fallback = baseNameTitle(fileName);
+  try {
+    const got = await extractPages(fullPath, 3);
+    let content = (got?.pages || []).join('\n').trim();
+    // Scanned PDFs often already have an OCR transcript next to the PDF. Reuse it
+    // before falling back to the download filename.
+    if (content.length < 40) {
+      try {
+        const cached = readFileSync(fullPath.replace(/\.pdf$/i, '.txt'), 'utf8').trim();
+        if (cached.length > content.length) content = cached;
+      } catch { /* no cached transcript */ }
+    }
+    const extracted = titleFromText(content);
+    return { content, title: extracted || fallback, extractedTitle: extracted || '', titleSource: extracted ? 'content' : 'filename' };
+  } catch {
+    return { content: '', title: fallback, extractedTitle: '', titleSource: 'filename' };
+  }
+}
+
+/** 出方案：先读 PDF 内容定题名，再按内容聚类 →（可选）模型起名 → 规则优先、聚类兜底分派。 */
 export async function proposePlan(root, options = {}) {
   const { llm = null, provider, model, effort, mode = 'flat', onProgress } = options;
   const report = (info) => {
     if (typeof onProgress !== 'function') return;
     try { onProgress(info); } catch { /* progress reporting is best-effort */ }
   };
-  report({ stage: '扫描文献', percent: 4, detail: '正在读取目录与题名…' });
+  report({ stage: '扫描文献', percent: 3, detail: '正在读取目录…' });
   const layout = detectLayout(root);
   const cfg = readTaxonomyConfig(root);
 
   const items = [];
+  const existingNos = new Set();
+  let maxNo = 0;
   if (mode === 'flat') {
-    for (const name of layout.flatPdfs) items.push({ name, title: name.replace(/\.pdf$/i, ''), from: 'flat' });
-  } else {
     for (const t of listTopicDirs(root)) {
       for (const p of listPapers(root, t)) {
+        const no = String(p.no || '').trim();
+        if (no) { existingNos.add(no); const n = Number(no); if (Number.isFinite(n) && n > maxNo) maxNo = n; }
+      }
+    }
+  }
+  if (mode === 'flat') {
+    let done = 0;
+    for (const name of layout.flatPdfs) {
+      report({ stage: '阅读论文内容', percent: Math.min(20, 4 + Math.floor((done * 16) / Math.max(1, layout.flatPdfs.length))), detail: `正在读取第 ${done + 1}/${layout.flatPdfs.length} 篇：${name}` });
+      const read = await readPaperContent(join(root, name), name);
+      let no = archiveNoOf(name);
+      const n = Number(no);
+      if (no && Number.isFinite(n) && n > maxNo && !existingNos.has(no)) maxNo = n;
+      if (!no || existingNos.has(no) || (Number.isFinite(n) && n < maxNo && existingNos.has(no))) {
+        maxNo += 1;
+        while (existingNos.has(String(maxNo))) maxNo += 1;
+        no = String(maxNo).padStart(2, '0');
+      }
+      existingNos.add(no);
+      items.push({
+        name, title: read.title, original_title: baseNameTitle(name), content: read.content.slice(0, 8000),
+        title_source: read.titleSource, no, from: 'flat',
+      });
+      done += 1;
+    }
+  } else {
+    const total = Math.max(1, layout.totalPdfs || 1);
+    let done = 0;
+    for (const t of listTopicDirs(root)) {
+      for (const p of listPapers(root, t)) {
+        report({ stage: '阅读论文内容', percent: Math.min(20, 4 + Math.floor((done * 16) / total)), detail: `正在读取第 ${done + 1}/${total} 篇：${p.name}` });
         const m = readMeta(root, t, p.name) ?? {};
         const id = m.identity ?? {};
-        items.push({ topic: t, name: p.name, no: p.no, title: id.title || p.title || p.stem, venue: id.venue, from: 'library' });
+        const read = await readPaperContent(join(root, t, p.name), p.name);
+        const existingTitle = id.title || p.title || p.stem;
+        const title = read.extractedTitle || existingTitle;
+        items.push({
+          topic: t, name: p.name, no: p.no, title, original_title: existingTitle, venue: id.venue,
+          content: read.content.slice(0, 8000), title_source: read.extractedTitle ? 'content' : (id.title ? 'metadata' : 'filename'), from: 'library',
+        });
+        done += 1;
       }
     }
   }
@@ -327,10 +405,10 @@ export async function proposePlan(root, options = {}) {
     return writePlan(root, { version: 1, mode, created_at: new Date().toISOString(), groups: [], items: [], note: '没有需要处理的文献' });
   }
 
-  report({ stage: '按主题聚类', percent: 10, detail: `正在聚类 ${items.length} 篇文献…` });
+  report({ stage: '按主题聚类', percent: 22, detail: `正在按论文内容聚类 ${items.length} 篇文献…` });
   const clusters = clusterItems(items);
   const hints = clusters.map((c) => groupHints(items, c.idxs));
-  report({ stage: '整理分组线索', percent: 20, detail: `找到 ${clusters.length} 个候选主题` });
+  report({ stage: '整理分组线索', percent: 26, detail: `找到 ${clusters.length} 个候选主题` });
 
   let named = null;
   let namingError = '';
@@ -389,11 +467,12 @@ export async function proposePlan(root, options = {}) {
   const known = cfg.categories.flatMap((c) => c.topics);
   report({ stage: '写入分类方案', percent: 95, detail: `正在生成 ${groups.length} 个专题 · ${items.length} 篇文献的方案…` });
   const planItems = items.map((it, idx) => {
-    const text = [it.title, it.venue].filter(Boolean).join(' | ');
+    const text = [it.title, it.venue, String(it.content || '').slice(0, 1200)].filter(Boolean).join(' | ');
     const hit = classify(text, cfg);
     const byRule = hit && known.includes(hit) ? hit : null;
     const groupName = groups.find((g) => g.id === clusterOf.get(idx))?.name;
-    return { ...it, suggest: byRule || groupName || UNFILED_TOPIC, how: byRule ? 'rule' : 'cluster', group: clusterOf.get(idx) };
+    const { content, ...rest } = it;
+    return { ...rest, suggest: byRule || groupName || UNFILED_TOPIC, how: byRule ? 'rule' : 'cluster', group: clusterOf.get(idx) };
   });
 
   return writePlan(root, {
@@ -498,9 +577,11 @@ function nameMapFromGroups(groups) {
 async function nameClusters(llm, { provider, model, effort, hints, onProgress }) {
   const sys = 'You name research-topic clusters of academic papers. Reply with a single complete JSON object only, no markdown fence, no commentary.';
   const lines = hints
-    .map((h, i) => `#${i + 1} (${h.count} papers)\n${h.titles.map((t) => `- ${t}`).join('\n')}\ncandidate keywords: ${h.keywords.join(', ')}`)
+    .map((h, i) => `#${i + 1} (${h.count} papers)\nTitles (extracted from inside the PDFs)\n${h.titles.map((t) => `- ${t}`).join('\n')}`
+      + (h.snippets?.length ? `\nOpening-text clues (for understanding the subject; ignore formatting noise):\n${h.snippets.map((s) => `- ${s}`).join('\n')}` : '')
+      + `\ncandidate keywords: ${h.keywords.join(', ')}`)
     .join('\n\n');
-  const user = `Clusters of paper titles from one researcher's library:\n\n${lines}\n\n`
+  const user = `Clusters of papers from one researcher's library, obtained by reading each PDF's content:\n\n${lines}\n\n`
     + `There are exactly ${hints.length} clusters (#1..#${hints.length}). For EACH cluster give:
 - name: a short, specific Chinese topic name (4-10 Chinese characters, never more than 10), distinct for every cluster; no generic words like "研究" or "论文". 
 - keywords: 3-6 topic keywords (you may mix Chinese/English, lowercase).
@@ -607,28 +688,51 @@ export function applyPlan(root, { plan = null, groups = null } = {}) {
     }
     mkdirSync(toDir, { recursive: true });
     const stem = it.name.replace(/\.pdf$/i, '');
-    const newName = existsSync(join(toDir, it.name)) ? uniqueName(toDir, stem, '.pdf') : it.name;
+    const paperTitle = cleanPaperTitleForFile(it.title || it.original_title || baseNameTitle(it.name));
+    const archiveNo = String(it.no || archiveNoOf(it.name) || '').replace(/[^\w-]/g, '');
+    const desiredStem = (archiveNo ? archiveNo + '-' : '') + paperTitle;
+    let newName = desiredStem + '.pdf';
+    const sameAsSource = (candidate) => srcDir === toDir && candidate.toLowerCase() === it.name.toLowerCase();
+    if (existsSync(join(toDir, newName)) && !sameAsSource(newName)) newName = uniqueName(toDir, desiredStem, '.pdf');
+    if (existsSync(join(toDir, newName)) && !sameAsSource(newName)) newName = uniqueName(toDir, stem, '.pdf');
+    const dest = join(toDir, newName);
+    const newStem = newName.replace(/\.pdf$/i, '');
+    const oldMeta = join(srcDir, stem + '.meta.json');
+    let m = {};
+    if (existsSync(oldMeta)) {
+      try { m = JSON.parse(readFileSync(oldMeta, 'utf8')) || {}; } catch { m = {}; }
+    }
     try {
-      renameSync(src, join(toDir, newName));
-      const oldMeta = join(srcDir, stem + '.meta.json');
-      if (existsSync(oldMeta)) {
-        let m = {};
-        try {
-          m = JSON.parse(readFileSync(oldMeta, 'utf8'));
-        } catch {
-          m = {};
-        }
-        m.archive = m.archive ?? {};
-        m.archive.topic = target;
-        m.archive.local_path = `${target}/${newName}`;
-        m.archive.moved_at = new Date().toISOString();
-        writeMeta(root, target, newName, m);
-        try {
-          unlinkSync(oldMeta);
-        } catch {}
+      if (!sameAsSource(newName)) renameSync(src, dest);
+      // Carry the transcript/metadata sidecars to the new stem; they would otherwise be orphaned.
+      let entries = [];
+      try { entries = readdirSync(srcDir); } catch { entries = []; }
+      for (const entry of entries) {
+        if (entry === stem + '.meta.json') continue;
+        const suffix = sidecarSuffix(entry, stem);
+        if (!suffix) continue;
+        const destSide = join(toDir, newStem + suffix);
+        if (destSide === join(srcDir, entry)) continue;
+        if (existsSync(destSide)) continue;
+        try { renameSync(join(srcDir, entry), destSide); } catch { /* 附属文件失败不阻断 PDF 整理 */ }
       }
+      m.schema_version = m.schema_version ?? 1;
+      m.identity = m.identity ?? {};
+      m.identity.title = it.title || m.identity.title || paperTitle;
+      if (!m.identity.title_original) m.identity.title_original = it.original_title || m.identity.title;
+      m.archive = m.archive ?? {};
+      if (archiveNo) m.archive.archive_no = archiveNo;
+      m.archive.topic = target;
+      m.archive.local_path = `${target}/${newName}`;
+      if (newName !== it.name) m.archive.renamed_from = it.name;
+      m.archive.title_source = it.title_source || 'content';
+      m.archive.moved_at = new Date().toISOString();
+      writeMeta(root, target, newName, m);
+      try {
+        if (existsSync(oldMeta) && oldMeta !== join(toDir, newStem + '.meta.json')) unlinkSync(oldMeta);
+      } catch {}
       log.push({ batch, at: new Date().toISOString(), from: it.from === 'flat' ? it.name : `${it.topic}/${it.name}`, to: `${target}/${newName}` });
-      moved.push({ from: it.name, topic: target, name: newName, how: it.how, group: it.group });
+      moved.push({ from: it.name, topic: target, name: newName, title: it.title, renamed: newName !== it.name, how: it.how, group: it.group });
       if (!touched.has(target)) touched.set(target, []);
       touched.get(target).push(it.title || newName.replace(/\.pdf$/i, ''));
     } catch (err) {
@@ -642,7 +746,7 @@ export function applyPlan(root, { plan = null, groups = null } = {}) {
   }
   if (moved.length) updateTaxonomy(root, touched, p.groups ?? []);
   writePlan(root, { ...p, applied_at: new Date().toISOString(), applied: moved.length });
-  return { ok: true, batch, moved: moved.length, failed, items: moved, undoHint: '可以点「撤销整理」搬回原位' };
+  return { ok: true, batch, moved: moved.length, renamed: moved.filter((x) => x.renamed).length, failed, items: moved, undoHint: '可以点「撤销整理」搬回原位' };
 }
 
 /** 把新专题并入分类配置；已存在的专题只补关键词。 */
@@ -693,6 +797,21 @@ export function undoPlan(root) {
     }
     mkdirSync(dstDir, { recursive: true });
     try {
+      const toStem = toName.replace(/\.pdf$/i, '');
+      const fromStem = fromName.replace(/\.pdf$/i, '');
+      const srcTopicDir = join(root, toTopic);
+      if (fromStem !== toStem) {
+        let entries = [];
+        try { entries = readdirSync(srcTopicDir); } catch { entries = []; }
+        for (const entry of entries) {
+          if (entry === toStem + '.meta.json') continue;
+          const suffix = sidecarSuffix(entry, toStem);
+          if (!suffix) continue;
+          const destSide = join(dstDir, fromStem + suffix);
+          if (destSide === join(srcTopicDir, entry) || existsSync(destSide)) continue;
+          try { renameSync(join(srcTopicDir, entry), destSide); } catch { /* 附属文件失败不阻断撤销 */ }
+        }
+      }
       renameSync(src, join(dstDir, fromName));
       const srcMeta = join(root, toTopic, toName.replace(/\.pdf$/i, '') + '.meta.json');
       if (existsSync(srcMeta)) {
