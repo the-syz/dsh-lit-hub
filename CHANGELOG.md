@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-29
+
+文献管理插件的一次功能升级：设置全面自动应用、状态与逐篇操作统一折叠、索引增量补齐更准确，并接入 MinerU 免 Token 轻量 OCR、加密扫描件本地解密与索引 / 伴读 OCR 缓存复用。
 
 ### 新增
+
+- 索引与伴读/OCR 共享缓存并自动跟进更新：全文索引优先复用文献旁的 `.txt`（伴读转录 / MinerU 轻量或云端 OCR）与 `.mineru.md`；`buildFulltextIndex` 在 `docs` 中记录 sidecar 指纹（类型 / 大小 / mtime / 内容 sha1），伴读或外部 OCR 更新文本后下次补齐或自动刷新自动改用新文本；失败篇目出现新 OCR 文本时即使 `retryFailed:false` 也直接零网络收录；删除 sidecar 仍复用已建索引，旧缓存无指纹时静默补记不重抽。新增 `test/fulltext-sidecar-test.mjs`。
+- 加密 PDF 切片修复：新增依赖 `@neslinesli93/qpdf-wasm`，`splitPdfForLight` 对带空用户密码的 RC4/AES 加密扫描件先用 qpdf 解密再按页 / 体积切片（合规小文件也返回解密副本），需要打开密码的 PDF 报 `PDF_PASSWORD`；修正了加密件切片产出损坏 PDF 导致 MinerU 返回空 Markdown 的问题，并在调用后恢复 `process.exitCode` 不污染宿主进程。新增 `test/mineru-encrypted-test.mjs`。
 
 - 状态浮层与逐篇清单统一折叠逻辑：新增通用 `FoldSection`（`lib/client.js`），平台状态、元数据状态、全文索引状态、逐篇索引管理、逐篇元数据清单与逐篇同步管理都按组折叠 / 展开；「已跳过 / 已标记不用补 / 已同步」默认折叠，未处理成功的组默认展开，标题行显示数量与批量操作，逐篇同步 / 提取 / 重新解析 / 恢复 / 跳过等按钮只在展开后的行内显示。元数据状态浮层现在也会列出已跳过文献（`GET /api/library/meta-issues` 新增 `skipped` 字段，不改原计数口径），可逐篇或批量恢复；索引状态浮层与逐篇索引管理支持逐篇重新解析 / 建立。所有状态浮层与弹窗改为内容区独立滚动、底部操作区（补齐 / 全部处理 / 重新检查 / 关闭等）始终固定在底部可见。
 - 设置内的逐篇管理与加载进度条：索引与检索页新增「逐篇索引管理…」二级弹窗（列出全部未收录 / 未建索引文献，支持逐篇「重新解析 / 建立」、补齐 / 重建 / 暂停 / 继续，并显示进度条与上次结果）；同步与导出页的 Zotero / IMA / Obsidian 各自新增「逐篇同步管理…」二级弹窗（全部 / 待处理筛选，逐篇同步或写入、跳过 / 恢复、批量同步剩余，轮询任务进度并显示上次同步结果）；元数据补齐、OCR 解析、AI 补齐、建库向导的分类任务与内置阅读器打开 PDF 时均有进度条，建库向导从 `/api/organize/job` 读取阶段与百分比。新增逐篇重试接口 `POST /api/fulltext/reindex-one`；`runOrganizeJob` 的 `organizeJob.progress` 记录「选择模型 / 扫描文献 / … / 完成」阶段，`/api/fulltext/build` 与 `/api/library/backfill-job` 等轮询任务在前端显示实时进度。

@@ -99,6 +99,37 @@ function requiredTokens(term) {
 }
 
 // ── 文本来源 ──────────────────────────────────────────────────────────────────
+// 记录外部 sidecar（伴读/OCR 写出的 .txt 或 .mineru.md）的指纹：
+// 索引成功后若伴读又生成了质量更好的 OCR 文本，下一次补齐/刷新能发现并改用它；
+// 删除 sidecar 不影响已建索引（仍复用 .hub 缓存），避免把已有内容弄丢。
+function sidecarSignature(dir, stem, kind) {
+  const file = kind === 'md' ? '.mineru.md' : '.txt';
+  try {
+    const st = statSync(join(dir, stem + file));
+    const text = readFileSync(join(dir, stem + file), 'utf8');
+    if (!text || !text.trim()) return null;
+    const sig = {
+      kind: file.slice(1),
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      sha1: createHash('sha1').update(text, 'utf8').digest('hex').slice(0, 16),
+    };
+    if (kind !== 'md') {
+      try {
+        const pg = statSync(join(dir, stem + '.pages.json'));
+        sig.pages = `${pg.size}:${pg.mtimeMs}`;
+      } catch { /* 没有页码表 */ }
+    }
+    return sig;
+  } catch {
+    return null;
+  }
+}
+
+function sameSidecar(a, b) {
+  return JSON.stringify(a || null) === JSON.stringify(b || null);
+}
+
 function readExistingText(dir, stem) {
   // 1) 伴读/转录缓存的 <stem>.txt（+ .pages.json 页码偏移）
   const txt = join(dir, stem + '.txt');
@@ -110,7 +141,11 @@ function readExistingText(dir, stem) {
         const raw = JSON.parse(readFileSync(join(dir, stem + '.pages.json'), 'utf8'));
         if (raw && Array.isArray(raw.pages)) spans = raw.pages;
       } catch { /* 没有页码表：整篇算第 1 页 */ }
-      if (text && text.trim()) return { text, spans, source: 'transcript', reason: null };
+      if (text && text.trim()) {
+        // 轻量解析也会写同一套 .txt/.pages.json；旁边有它的元信息时标为 mineru-light 便于区分来源。
+        const source = existsSync(join(dir, stem + '.mineru-light.json')) ? 'mineru-light' : 'transcript';
+        return { text, spans, source, reason: null, sidecar: sidecarSignature(dir, stem, 'txt') };
+      }
     } catch { /* fall through */ }
   }
   // 2) MinerU 富产物 <stem>.mineru.md（无页码）
@@ -118,7 +153,9 @@ function readExistingText(dir, stem) {
   if (existsSync(md)) {
     try {
       const text = readFileSync(md, 'utf8');
-      if (text && text.trim()) return { text, spans: [], source: 'mineru', reason: null };
+      if (text && text.trim()) {
+        return { text, spans: [], source: 'mineru', reason: null, sidecar: sidecarSignature(dir, stem, 'md') };
+      }
     } catch { /* fall through */ }
   }
   return null;
@@ -149,21 +186,23 @@ async function extractDoc(root, topic, paper) {
       spans.push({ page: i + 1, start, end: text.length });
     }
   }
-  if (text.trim()) return { text, spans, source: 'pdf', reason: null };
+  if (text.trim()) return { text, spans, source: 'pdf', reason: null, sidecar: null };
   // 本地抽不到文字（扫描件 / 加密 / 读不出）时，开着「MinerU 轻量解析」就自动转云端免费识别
   const localReason = localFailure || (r && r.reason) || 'no-text';
   if (isLightEnabled()) {
     try {
       const light = await extractLightPaper(root, topic, paper);
       if (light && light.text && light.text.trim()) {
-        return { text: light.text, spans: light.spans || [], source: 'mineru-light', reason: null };
+        // 轻量 OCR 已把 sidecar 写到文献旁；记录其指纹，后续外部 OCR 更新时能感知。
+        const fresh = readExistingText(dir, stem);
+        return { text: light.text, spans: light.spans || [], source: 'mineru-light', reason: null, sidecar: fresh ? fresh.sidecar || null : null };
       }
-      return { text: '', spans: [], source: 'pdf', reason: 'MinerU 轻量解析没有返回文字' };
+      return { text: '', spans: [], source: 'pdf', reason: 'MinerU 轻量解析没有返回文字', sidecar: null };
     } catch (err) {
-      return { text: '', spans: [], source: 'pdf', reason: String((err && err.message) || err) || localReason };
+      return { text: '', spans: [], source: 'pdf', reason: String((err && err.message) || err) || localReason, sidecar: null };
     }
   }
-  return { text, spans, source: 'pdf', reason: localReason };
+  return { text, spans, source: 'pdf', reason: localReason, sidecar: null };
 }
 
 // ── 构建 ──────────────────────────────────────────────────────────────────────
@@ -259,21 +298,37 @@ export async function buildFulltextIndex(root, options = {}) {
     try {
       sha = createHash('sha256').update(readFileSync(join(root, p.topic, p.name))).digest('hex');
     } catch { /* 读不到算失败 */ }
+    // 只看文献旁已存在的 OCR/转录 sidecar（通常只有少数篇有，不存在时几乎零成本）。
+    const sidecarNow = readExistingText(join(root, p.topic), stem);
+    const curSidecar = sidecarNow ? sidecarNow.sidecar || null : null;
     const forceThis = force || selected;
     if (!forceThis && prev && sha && prev.sha256 === sha && existsSync(textFile)) {
       const cached = readJson(textFile, null);
       const oldText = String((cached && cached.text) || '');
       if (!prev.failed && oldText.trim()) {
-        results[i] = { ...prev, _text: oldText };
-        reused += 1;
-        continue;
+        const hadSignature = !!prev.sidecar;
+        const prevUsedSidecar = hadSignature || ['transcript', 'mineru', 'mineru-light'].includes(prev.source);
+        const sidecarChanged = !!curSidecar && !sameSidecar(prev.sidecar || null, curSidecar);
+        // 旧缓存没有 sidecar 字段但本来就是从 sidecar 建的：静默补记指纹，不重抽；
+        // 原先从 PDF 文字层抽取、后来新出现/更新了 OCR sidecar：按新 OCR 重入索引。
+        if (sidecarChanged && (hadSignature || !prevUsedSidecar)) {
+          // 进入下面的 work 队列，从 sidecar 读取更新后的文字。
+        } else {
+          results[i] = { ...prev, _text: oldText, ...(sidecarChanged ? { sidecar: curSidecar } : {}) };
+          reused += 1;
+          continue;
+        }
       }
       // 上次没抽到文字（扫描件 / 解析失败）：默认进入候选重试一次，
       // 这样刚做完 MinerU 识别的、或刚打开轻量解析的文献能被补进来。
-      if (prev.failed && !retryFailed) {
-        results[i] = { ...prev, _text: oldText };
-        failed.push({ topic: p.topic, name: p.name, reason: prev.reason || (cached && cached.reason) || 'no-text' });
-        continue;
+      if (prev.failed) {
+        // 伴读/外部 OCR 新写出了 sidecar：即使自动刷新不重试失败篇，也可以零网络成本直接收录。
+        const sidecarChanged = !!curSidecar && !sameSidecar(prev.sidecar || null, curSidecar);
+        if (!sidecarChanged && !retryFailed) {
+          results[i] = { ...prev, _text: oldText };
+          failed.push({ topic: p.topic, name: p.name, reason: prev.reason || (cached && cached.reason) || 'no-text' });
+          continue;
+        }
       }
     }
     work.push({ i, p, key, textFile, sha });
@@ -309,10 +364,10 @@ export async function buildFulltextIndex(root, options = {}) {
       let entry;
       try {
         const ex = await extractDoc(root, p.topic, p);
-        entry = { text: ex.text || '', spans: ex.spans || [], source: ex.source || 'pdf', reason: ex.reason || null };
+        entry = { text: ex.text || '', spans: ex.spans || [], source: ex.source || 'pdf', reason: ex.reason || null, sidecar: ex.sidecar || null };
         writeAtomic(textFile, JSON.stringify(entry));
       } catch (err) {
-        entry = { text: '', spans: [], source: 'failed', reason: String((err && err.message) || err) };
+        entry = { text: '', spans: [], source: 'failed', reason: String((err && err.message) || err), sidecar: null };
         try { writeAtomic(textFile, JSON.stringify(entry)); } catch { /* ignore */ }
       }
       extracted += 1;
@@ -330,6 +385,7 @@ export async function buildFulltextIndex(root, options = {}) {
         pages: (entry.spans || []).length,
         chars: text.length,
         source: entry.source || '',
+        sidecar: entry.sidecar || null,
         failed: !ok,
         reason: ok ? null : (entry.reason || 'no-text'),
         _text: text,

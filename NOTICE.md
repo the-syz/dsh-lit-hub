@@ -22,6 +22,7 @@
 | --- | --- | --- |
 | KaTeX | MIT | `vendor/paper-reader/reader/vendor/` |
 | PDF.js（含随包附带的 CMap、标准字体、ICC 配置与解码 wasm） | Apache-2.0；Foxit 字体 BSD；Liberation 字体 GPLv2 + 字体例外；ICC 配置 CC0 1.0；qcms MIT | `vendor/paper-reader/reader/vendor/` |
+| @neslinesli93/qpdf-wasm（qpdf 的 WASM 构建，用于解密带只读权限的 PDF） | ISC（qpdf 本体 Apache-2.0） | npm 依赖（`dist/mineru-light.js` 运行时加载） |
 
 ## 商标
 

@@ -12,7 +12,8 @@
 //   <stem>.mineru-light.json（本次轻量解析的元信息）。
 // 全文索引、元数据 OCR 都会读这些缓存，因此只解析一次即可复用。
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import { PDFDocument } from 'pdf-lib';
 import { readLocalConfig, writeLocalConfig } from './config.js';
 import { writeAtomic } from './fsutil.js';
@@ -102,6 +103,75 @@ function resolveOptions(overrides = {}) {
 }
 
 // ── 按页 / 按体积切片 ────────────────────────────────────────────────────────
+// 很多扫描版 PDF 带空用户密码的 RC4/AES 加密（只限制修改、不限制阅读）。
+// pdf-lib 在 ignoreEncryption 下能读到页数，但复制页面时不会解密，产出的分块是坏的。
+// 切片前用 qpdf-wasm 按空密码解密；qpdf 的单实例文件系统不是并发安全的，所以串行调用。
+let qpdfInstancePromise = null;
+let qpdfChain = Promise.resolve();
+
+async function getQpdf() {
+  if (!qpdfInstancePromise) {
+    qpdfInstancePromise = (async () => {
+      const require = createRequire(import.meta.url);
+      const entry = require.resolve('@neslinesli93/qpdf-wasm');
+      const createQpdf = require('@neslinesli93/qpdf-wasm');
+      const factory = createQpdf && createQpdf.default ? createQpdf.default : createQpdf;
+      return factory({ locateFile: (file) => join(dirname(entry), file), noInitialRun: true });
+    })().catch((err) => {
+      qpdfInstancePromise = null;
+      throw new LightError('PDF 解密组件加载失败：' + errMsg(err), 'DECRYPT_UNAVAILABLE');
+    });
+  }
+  return qpdfInstancePromise;
+}
+
+async function decryptPdfBytes(bytes) {
+  const task = qpdfChain.then(async () => {
+    let qpdf;
+    try {
+      qpdf = await getQpdf();
+    } catch (err) {
+      if (err instanceof LightError) throw err;
+      throw new LightError('PDF 解密组件加载失败：' + errMsg(err), 'DECRYPT_UNAVAILABLE');
+    }
+    const input = '/lit-hub-input.pdf';
+    const output = '/lit-hub-output.pdf';
+    const cleanup = () => {
+      for (const name of [input, output]) {
+        try { if (qpdf.FS && typeof qpdf.FS.unlink === 'function') qpdf.FS.unlink(name); } catch { /* ignore */ }
+      }
+    };
+    cleanup();
+    try {
+      qpdf.FS.writeFile(input, bytes);
+      let rc;
+      const savedExitCode = process.exitCode;
+      try {
+        rc = qpdf.callMain(['--decrypt', '--', input, output]);
+      } catch (err) {
+        throw new LightError('这个 PDF 已加密，需要打开密码或无法解密：' + errMsg(err), 'PDF_PASSWORD');
+      } finally {
+        // Emscripten 在 qpdf 退出（例如需要密码返回 2）时会设置 process.exitCode；
+        // 这里是宿主进程内的一次工具调用，不能让一次失败的解密污染整个 DSH 进程的退出码。
+        process.exitCode = savedExitCode;
+      }
+      if (rc !== 0) {
+        throw new LightError('这个 PDF 已加密，需要打开密码或无法解密', 'PDF_PASSWORD');
+      }
+      const out = qpdf.FS.readFile(output);
+      if (!out || out.length < 8) throw new LightError('PDF 解密没有产生有效文件', 'PDF_PASSWORD');
+      return out instanceof Uint8Array ? out : new Uint8Array(out);
+    } catch (err) {
+      if (err instanceof LightError) throw err;
+      throw new LightError('PDF 解密失败：' + errMsg(err), 'PDF_PASSWORD');
+    } finally {
+      cleanup();
+    }
+  });
+  qpdfChain = task.catch(() => {});
+  return task;
+}
+
 async function copyPagesBytes(src, indices) {
   const out = await PDFDocument.create();
   const copied = await out.copyPages(src, indices);
@@ -143,10 +213,22 @@ export async function splitPdfForLight(input, opts = {}) {
   } catch (err) {
     throw new LightError('无法读取这个 PDF（可能加密或损坏），不能使用轻量解析：' + errMsg(err), 'PDF_UNREADABLE');
   }
+  let workingBytes = bytes;
+  if (src.isEncrypted) {
+    // 只读权限的扫描件很常见：qpdf 按空密码解开，后续按限制切片/上传的都是解密后的副本，原文件不动。
+    try {
+      workingBytes = await decryptPdfBytes(bytes);
+      src = await PDFDocument.load(workingBytes, { updateMetadata: false, ignoreEncryption: true });
+    } catch (err) {
+      if (err instanceof LightError) throw err;
+      throw new LightError('PDF 解密失败，无法使用轻量解析：' + errMsg(err), 'PDF_PASSWORD');
+    }
+    if (src.isEncrypted) throw new LightError('PDF 解密后仍处于加密状态，无法使用轻量解析', 'PDF_PASSWORD');
+  }
   const totalPages = src.getPageCount();
   if (!totalPages) throw new LightError('这个 PDF 没有任何页面', 'EMPTY');
-  if (totalPages <= maxPages && bytes.length <= safeBytes) {
-    return [{ bytes, pageStart: 1, pageEnd: totalPages, pages: totalPages }];
+  if (totalPages <= maxPages && workingBytes.length <= safeBytes) {
+    return [{ bytes: workingBytes, pageStart: 1, pageEnd: totalPages, pages: totalPages }];
   }
   const chunks = [];
   for (let start = 0; start < totalPages; start += maxPages) {
