@@ -72,6 +72,41 @@ await check('parseGlossaryGroups：去代码围栏、对象/数组/对象项', (
   assert.deepEqual(parseGlossaryGroups('{"groups":[["only one"]]}'), []);
 });
 
+await check('parseGlossaryGroups：输出被截断时救回已写完的术语组', () => {
+  const truncated = '{"groups":[["换热器","heat exchanger","heat exchangers"],["结垢","污垢","fouling","scaling"],["结晶污垢","crys';
+  const got = parseGlossaryGroups(truncated);
+  assert.deepEqual(got, [
+    ['换热器', 'heat exchanger', 'heat exchangers'],
+    ['结垢', '污垢', 'fouling', 'scaling'],
+  ]);
+  assert.deepEqual(parseGlossaryGroups('{"groups":[["only one"],["a","b"]'), [['a', 'b']]);
+  assert.deepEqual(parseGlossaryGroups('{"groups":[["unfinished'), []);
+});
+
+await check('首次生成被 max-tokens 截断：仍保存完整组并留痕已覆盖标题', async () => {
+  const root = fixture();
+  const reply = '{"groups":[["空化","cavitation"],["旋涡","vortex"],["未写完","broken';
+  const llm = fakeLlm([reply]);
+  const r = await refreshGlossary(root, { llm, provider: 'deepseek', model: 'deepseek-chat' });
+  assert.equal(r.mode, 'build');
+  assert.equal(r.calls, 1);
+  assert.equal(r.pending, 0);
+  assert.equal(llm.calls[0].maxTokens, 6000, '首次生成应给足输出预算');
+  const auto = readAuto(root);
+  assert.ok(auto && auto.groups.some((g) => g.includes('空化') && g.includes('cavitation')));
+  assert.ok(auto.groups.some((g) => g.includes('旋涡') && g.includes('vortex')));
+});
+
+await check('自动词表使用最低推理档，避免思考耗尽 max-tokens', async () => {
+  const hostSrc = readFileSync(new URL('../dist/host.js', import.meta.url), 'utf8');
+  const start = hostSrc.indexOf('async function pickGlossaryModel(');
+  const end = hostSrc.indexOf('\n/**', start);
+  const fn = start >= 0 ? hostSrc.slice(start, end) : '';
+  assert.ok(fn.includes('pickEffort('), '应查询模型可选推理档');
+  assert.ok(!/effort\s*=\s*cur\.reasoningEffort/.test(fn), '不应继承会话里的高推理档');
+  assert.ok(fn.includes('if (low) effort = low'), '应固定使用最低推理档');
+});
+
 await check('mergeGlossaryGroups：同义词传递合并 + 过滤被内置覆盖组', () => {
   const merged = mergeGlossaryGroups(
     [['physics informed neural network', 'pinn']],

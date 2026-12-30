@@ -494,13 +494,13 @@ function jobsBrief(root, extra = {}) {
 /** AI 补齐：把首页文本交给 Harness 当前模型，只填空白字段 */
 let glossaryJob = { running: false, startedAt: null, finishedAt: null, result: null, error: null };
 
-/** 给自动术语表挑模型：优先当前会话模型，其次最省的 flash/mini 档；推理用最低档 */
+/** 给自动术语表挑模型：优先当前会话模型，其次最省的 flash/mini 档；推理固定用最低档（避免思考吃光输出预算） */
 async function pickGlossaryModel(ctx, llm) {
   let provider = '';
   let model = '';
   let effort;
   const cur = currentModel(ctx);
-  if (cur) { provider = cur.provider; model = cur.model; effort = cur.reasoningEffort; }
+  if (cur) { provider = cur.provider; model = cur.model; }
   if (!provider || !model) {
     try {
       const dm = typeof ctx.get === 'function' ? ctx.get('agentDefaultModel') : undefined;
@@ -510,12 +510,11 @@ async function pickGlossaryModel(ctx, llm) {
     } catch { /* ignore */ }
   }
   if (!provider || !model) return null;
-  if (!effort) {
-    try {
-      const info = await llm.resolveModelInfo(provider, model);
-      effort = pickEffort((info && info.reasoning && info.reasoning.efforts) || []);
-    } catch { /* ignore */ }
-  }
+  try {
+    const info = await llm.resolveModelInfo(provider, model);
+    const low = pickEffort((info && info.reasoning && info.reasoning.efforts) || []);
+    if (low) effort = low;
+  } catch { /* ignore */ }
   return { provider, model, effort };
 }
 

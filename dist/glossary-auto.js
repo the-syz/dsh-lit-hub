@@ -131,8 +131,21 @@ export function parseGlossaryGroups(reply) {
       try { data = { groups: JSON.parse(text.slice(s, e + 1)) }; } catch { data = null; }
     }
   }
-  if (!data) return [];
-  const raw = Array.isArray(data) ? data : (data.groups || data.glossary || data.terms || []);
+  let raw = data ? (Array.isArray(data) ? data : (data.groups || data.glossary || data.terms || [])) : [];
+  if (!data) {
+    // 被 max-tokens 截断的回复：外层 JSON 不完整，但前面已经写完的
+    // ["中文", "english", ...] 组仍是有效结果，尽量救回来。
+    raw = [];
+    const seenRaw = new Set();
+    const pair = /\[(?:\s*"(?:[^"\\]|\\.)*"\s*(?:,\s*"(?:[^"\\]|\\.)*"\s*)*)\]/g;
+    for (const m of text.matchAll(pair)) {
+      if (seenRaw.has(m[0])) continue;
+      try {
+        const arr = JSON.parse(m[0]);
+        if (Array.isArray(arr) && arr.length >= 1) { seenRaw.add(m[0]); raw.push(arr); }
+      } catch { /* skip broken fragment */ }
+    }
+  }
   if (!Array.isArray(raw)) return [];
   const out = [];
   for (const item of raw) {
@@ -370,7 +383,7 @@ export async function refreshGlossary(root, options = {}) {
     const prompt = buildPrompt(batchTitles, existingForPrompt);
     let reply;
     try {
-      reply = await askModel(llm, { provider, model, effort, prompt, maxTokens: isBuild ? 4000 : 2000, signal });
+      reply = await askModel(llm, { provider, model, effort, prompt, maxTokens: isBuild ? 6000 : 3000, signal });
     } catch (err) {
       if (firstCall) throw err;
       console.warn('[dsh-lit-hub] glossary update failed:', err && err.message);
@@ -378,7 +391,7 @@ export async function refreshGlossary(root, options = {}) {
     }
     const parsed = cleanIncoming(parseGlossaryGroups(reply));
     if (isBuild && !parsed.length && !groupsAfter.length) {
-      throw new Error('模型没有返回可用的术语组（回复开头：' + String(reply || '').slice(0, 200).replace(/\s+/g, ' ') + '）');
+      throw new Error('模型没有返回可用的术语组（回复无法解析，可能被输出长度截断）；请稍后重新生成');
     }
     const merged = mergeGlossaryGroups(groupsAfter, parsed, baseGroups);
     added += Math.max(0, merged.length - groupsAfter.length);
