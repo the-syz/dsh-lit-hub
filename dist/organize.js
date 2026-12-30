@@ -30,7 +30,7 @@ import {
   writeTaxonomyConfig,
 } from './library.js';
 import { classify, keywordCandidates } from './taxonomy.js';
-import { baseNameTitle, extractPages, titleFromText } from './parse.js';
+import { baseNameTitle, extractPaperTitle, extractPages, titleFromText } from './parse.js';
 import { cleanPaperTitleForFile } from './paperops.js';
 
 export const UNFILED_TOPIC = '未分类';
@@ -319,25 +319,57 @@ function sidecarSuffix(entry, stem) {
   return '';
 }
 
-/** Read the opening pages of a PDF: the paper title and text are what we cluster on, never the download filename. */
-async function readPaperContent(fullPath, fileName) {
+/** Read the actual PDF (text/metrics or OCR), never trusting the download filename as the paper title. */
+async function readPaperContent(root, topic, fullPath, fileName, { onOcr } = {}) {
   const fallback = baseNameTitle(fileName);
+  const readCached = () => {
+    try { return readFileSync(fullPath.replace(/\.pdf$/i, '.txt'), 'utf8').trim(); } catch { return ''; }
+  };
+  let content = '';
+  let totalPages = 0;
   try {
-    const got = await extractPages(fullPath, 3);
-    let content = (got?.pages || []).join('\n').trim();
-    // Scanned PDFs often already have an OCR transcript next to the PDF. Reuse it
-    // before falling back to the download filename.
-    if (content.length < 40) {
-      try {
-        const cached = readFileSync(fullPath.replace(/\.pdf$/i, '.txt'), 'utf8').trim();
-        if (cached.length > content.length) content = cached;
-      } catch { /* no cached transcript */ }
-    }
-    const extracted = titleFromText(content);
-    return { content, title: extracted || fallback, extractedTitle: extracted || '', titleSource: extracted ? 'content' : 'filename' };
-  } catch {
-    return { content: '', title: fallback, extractedTitle: '', titleSource: 'filename' };
+    // 多读几页：有些学位论文前几页是扫描封面/原创性声明/数据集，摘要页才含有效内容与题名。
+    const got = await extractPages(fullPath, 8);
+    const rawPages = (got?.pages || []).map((p) => String(p || '').trim()).filter(Boolean);
+    const meaningful = rawPages.filter((p) => p.length >= 80 && !/^(?:.{0,24}大学)?学位论文(?:原创性声明|使用授权声明|数据集)|^独创性声明|^学位论文原创性声明/.test(p.slice(0, 120)));
+    // 正常论文：仍取最近的有效页面；前置页被过滤后，后面的摘要页自然进入聚类内容。
+    content = (meaningful.length ? meaningful : rawPages).slice(0, 3).join('\n').trim();
+    totalPages = Number(got?.total) || 0;
+  } catch { /* unreadable PDF -> filename fallback below */ }
+  if (content.length < 40) {
+    const cached = readCached();
+    if (cached.length > content.length) content = cached;
   }
+  const titleOf = async (text) => {
+    try { return await extractPaperTitle(fullPath, { text }); } catch { return {}; }
+  };
+  let info = await titleOf(content);
+  // 扫描件/坏文字层：先在已配置 OCR 的情况下解析全文，再用识别出的正文定题名和聚类内容。
+  if (totalPages > 0 && (content.length < 40 || !info.title || info.confidence === 'low' || info.source === 'text')) {
+    try {
+      if (typeof onOcr === 'function') onOcr(fileName);
+      const { ocrOne } = await import('./metaplan.js');
+      await ocrOne(root, topic, fileName, { force: false });
+    } catch { /* OCR not configured or failed: keep readable text / filename fallback */ }
+    const recognized = readCached();
+    if (recognized.length > content.length) content = recognized;
+    if (content) info = await titleOf(content);
+  }
+  let title = String(info?.title || '').trim();
+  let source = info?.source || '';
+  if (!title && content) {
+    const fallbackText = titleFromText(content);
+    if (fallbackText) { title = fallbackText; source = 'text'; }
+  }
+  if (!title) {
+    return { content, title: fallback, extractedTitle: '', titleSource: 'filename' };
+  }
+  return {
+    content,
+    title,
+    extractedTitle: title,
+    titleSource: source === 'metadata' ? 'metadata' : 'content',
+  };
 }
 
 /** 出方案：先读 PDF 内容定题名，再按内容聚类 →（可选）模型起名 → 规则优先、聚类兜底分派。 */
@@ -366,7 +398,9 @@ export async function proposePlan(root, options = {}) {
     let done = 0;
     for (const name of layout.flatPdfs) {
       report({ stage: '阅读论文内容', percent: Math.min(20, 4 + Math.floor((done * 16) / Math.max(1, layout.flatPdfs.length))), detail: `正在读取第 ${done + 1}/${layout.flatPdfs.length} 篇：${name}` });
-      const read = await readPaperContent(join(root, name), name);
+      const read = await readPaperContent(root, '', join(root, name), name, {
+        onOcr: () => report({ stage: '识别扫描件内容', percent: Math.min(20, 4 + Math.floor((done * 16) / Math.max(1, layout.flatPdfs.length))), detail: `正在识别扫描件第 ${done + 1}/${layout.flatPdfs.length} 篇：${name}` }),
+      });
       let no = archiveNoOf(name);
       const n = Number(no);
       if (no && Number.isFinite(n) && n > maxNo && !existingNos.has(no)) maxNo = n;
@@ -390,12 +424,14 @@ export async function proposePlan(root, options = {}) {
         report({ stage: '阅读论文内容', percent: Math.min(20, 4 + Math.floor((done * 16) / total)), detail: `正在读取第 ${done + 1}/${total} 篇：${p.name}` });
         const m = readMeta(root, t, p.name) ?? {};
         const id = m.identity ?? {};
-        const read = await readPaperContent(join(root, t, p.name), p.name);
+        const read = await readPaperContent(root, t, join(root, t, p.name), p.name, {
+          onOcr: () => report({ stage: '识别扫描件内容', percent: Math.min(20, 4 + Math.floor((done * 16) / total)), detail: `正在识别扫描件第 ${done + 1}/${total} 篇：${p.name}` }),
+        });
         const existingTitle = id.title || p.title || p.stem;
         const title = read.extractedTitle || existingTitle;
         items.push({
           topic: t, name: p.name, no: p.no, title, original_title: existingTitle, venue: id.venue,
-          content: read.content.slice(0, 8000), title_source: read.extractedTitle ? 'content' : (id.title ? 'metadata' : 'filename'), from: 'library',
+          content: read.content.slice(0, 8000), title_source: read.titleSource === 'filename' ? (id.title ? 'metadata' : 'filename') : read.titleSource, from: 'library',
         });
         done += 1;
       }
