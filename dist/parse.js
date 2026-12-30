@@ -118,7 +118,7 @@ export async function crossref(doi, fetchImpl = globalThis.fetch) {
   try {
     const url = 'https://api.crossref.org/works/' + encodeURIComponent(doi);
     const res = await fetchImpl(url, {
-      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.4.2 (mailto:noreply@example.com)' },
+      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.4.3 (mailto:noreply@example.com)' },
       signal: AbortSignal.timeout(CROSSREF_TIMEOUT),
     });
     if (!res.ok) return null;
@@ -213,7 +213,7 @@ async function crossrefSearch(query, fetchImpl = globalThis.fetch) {
   try {
     const url = 'https://api.crossref.org/works?rows=3&select=DOI,title,author,issued,container-title&query.bibliographic=' + encodeURIComponent(q);
     const res = await fetchImpl(url, {
-      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.4.2 (mailto:noreply@example.com)' },
+      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.4.3 (mailto:noreply@example.com)' },
       signal: AbortSignal.timeout(CROSSREF_TIMEOUT),
     });
     if (!res.ok) return null;
@@ -573,6 +573,11 @@ export async function extractPaperTitle(file, { text = '' } = {}) {
           const xmp = meta?.metadata?.get?.('dc:title');
           const rawMeta = Array.isArray(xmp) ? xmp.join(' ') : (xmp && typeof xmp === 'object' && typeof xmp.get === 'function' ? xmp.get('x') : xmp) || meta?.info?.Title || '';
           out.metadataRaw = typeof rawMeta === 'string' ? rawMeta.trim() : '';
+          // 有些会议 PDF 不写出版年份到正文/DOI，只留下创建日期；记录原始值供元数据补齐兜底（不用于新题名判断）。
+          const rawCreated = meta?.info?.CreationDate
+            || (meta?.metadata?.get?.('xmp:CreateDate'))
+            || '';
+          out.createdAt = typeof rawCreated === 'string' ? rawCreated.trim() : (rawCreated ? String(rawCreated) : '');
           metaTitle = metaTitleUsable(out.metadataRaw);
           out.metadata = metaTitle;
         } catch { /* 元数据读取失败不影响版式识别 */ }
@@ -663,6 +668,31 @@ export async function extractPaperTitle(file, { text = '' } = {}) {
         out.candidates = first.candidates.map(({ text: candidate, size, y, ratio, labeled }) => ({ text: candidate, size: Math.round(size * 10) / 10, y: Math.round(y * 10) / 10, ratio: Math.round(ratio * 100) / 100, labeled }));
         if (best) {
           let title = best.text;
+          // 换行题名偶尔因行距较宽被拆成多块；有的续行只是一个单词（如 exchangers），
+          // 单行块会被题名候选过滤掉，所以这里直接看原始行而不是候选列表。
+          // 只接紧随主块之后、同字号、同文种、语法上明显未结束的行；遇到作者行（字号不同）立刻停止。
+          {
+            const following = picked.rows
+              .filter((r) => r.y < best.lastY - 1)
+              .slice()
+              .sort((a, b) => b.y - a.y);
+            let lastY = best.lastY;
+            let joined = title;
+            for (const row of following) {
+              const nextText = String(row.text || '').trim();
+              const sameSize = Math.abs(row.size - best.size) <= Math.max(0.25, Math.min(row.size, best.size) * 0.025);
+              const gap = lastY - row.y;
+              const sameScript = /^[\u3400-\u9fff]/.test(nextText) === /^[\u3400-\u9fff]/.test(best.text);
+              const continues = /^[a-z]/.test(nextText)
+                || /[、,，:：\-–—/&]$/.test(joined)
+                || (/\b(?:of|for|and|the|in|on|with|by|from|to|a|an)$/i.test(joined));
+              if (!sameSize || row.size < best.size * 0.97) break;
+              if (!(sameScript && gap >= 0 && gap <= Math.max(32, best.size * 2.4) && continues && !titleNoiseLine(nextText))) break;
+              joined = titleClean(joined + ' ' + nextText);
+              lastY = row.lastY || row.y;
+            }
+            if (joined !== title) title = joined;
+          }
           // 换行题名偶尔因两行字号略有差异被分成两个块（如中文主标题+续行）。只把紧邻、同文种、高可信的前一块接回来。
           const bestIdx = picked.candidates.indexOf(best);
           const prev = bestIdx > 0 ? picked.candidates[bestIdx - 1] : null;
@@ -675,7 +705,7 @@ export async function extractPaperTitle(file, { text = '' } = {}) {
             const continues = /[、,，:：\-–—/&]$/.test(prev.text) || /^[a-z]/.test(best.text) || prevCjk;
             if (prevCjk === bestCjk && maxSize / Math.max(0.1, minSize) <= 1.25 && gap >= 0 && gap <= Math.max(24, maxSize * 1.6) && continues) {
               const sep = prevCjk || /\u3400-\u9fff/.test(prev.text.slice(-1)) ? '' : ' ';
-              title = titleClean(prev.text + sep + best.text);
+              title = titleClean(prev.text + sep + title);
             }
           }
           // 主标题后的副标题（字号略小、紧随其下），只接受明显副标题或足够长的中文副标题，避免拼上作者行。

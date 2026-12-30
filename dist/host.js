@@ -591,12 +591,34 @@ function runAiBackfillJob(root, options) {
   backfillJob = { running: true, paused: false, stage: 'ai', startedAt: new Date().toISOString(), finishedAt: null, progress: null, result: null, error: null };
   (async () => {
     try {
+      // AI 之前先用确定性规则补齐：Zotero → PDF/已有 DOI 的 Crossref+OpenAlex → 题名检索 → PDF 创建年份兜底。
+      // 这样不会先花模型调用抽一个查一下就知道的作者/年份；规则没补齐的再交给 AI。
+      backfillJob.stage = 'rules';
+      backfillJob.progress = { done: 0, total: 0, current: '先查 Zotero / DOI / Crossref / OpenAlex…', at: Date.now() };
+      const rules = await runBackfill(root, {
+        stage: 'all',
+        only: Array.isArray(options.only) && options.only.length ? options.only : null,
+        backup: false,
+        wait: () => jobWait(backfillJob),
+        onProgress: (p) => { backfillJob.progress = { ...p, at: Date.now() }; },
+      });
+      backfillJob.stage = 'ai';
+      backfillJob.progress = { tried: 0, total: 0, updated: 0, failed: 0, noText: 0, current: '规则补齐完成，检查还有哪些需要 AI…', at: Date.now() };
       const result = await aiBackfill(root, {
         ...options,
         wait: () => jobWait(backfillJob),
         onProgress: (p) => { backfillJob.progress = { ...p, at: Date.now() }; },
       });
-      backfillJob.result = result;
+      const ruleKeys = new Set((rules.updatedPapers || []).map((it) => it.topic + '\u0000' + it.name));
+      const aiKeys = new Set((result.updatedItems || []).map((it) => it.topic + '\u0000' + it.name));
+      const allKeys = new Set([...ruleKeys, ...aiKeys]);
+      backfillJob.result = {
+        ...result,
+        rules,
+        rulesUpdated: ruleKeys.size,
+        aiUpdated: result.updated || 0,
+        updated: allKeys.size,
+      };
     } catch (err) {
       backfillJob.error = errText(err);
     } finally {

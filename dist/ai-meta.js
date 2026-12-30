@@ -212,6 +212,7 @@ export async function aiBackfill(root, options = {}) {
   let noText = 0;
   let fromTranscript = 0;
   const failures = [];
+  const updatedItems = [];
 
   for (const t of slice) {
     if (typeof wait === 'function') await wait();
@@ -251,6 +252,7 @@ export async function aiBackfill(root, options = {}) {
       if (filled.length && !dryRun) {
         writeMeta(root, t.topic, t.name, meta);
         updated += 1;
+        updatedItems.push({ topic: t.topic, name: t.name });
       } else if (!filled.length) {
         failed += 1;
         failures.push({ no: t.no, title: t.title, reason: '模型没给出新字段' });
@@ -274,5 +276,6 @@ export async function aiBackfill(root, options = {}) {
     noText,
     fromTranscript,
     failures: failures.slice(0, 30),
+    updatedItems,
   };
 }

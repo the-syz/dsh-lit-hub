@@ -5,7 +5,7 @@ import path from 'node:path';
 import { join } from 'node:path';
 import { eachPaper, readMeta, writeMeta, hubDir, assertInside } from './library.js';
 import { getSecret } from './secrets.js';
-import { crossref, extractText, findDoi } from './parse.js';
+import { crossref, extractText, findDoi, extractPaperTitle } from './parse.js';
 import { readLocalConfig } from './config.js';
 
 const META_FIELDS = ['authors', 'year', 'venue', 'doi', 'volume', 'pages', 'abstract', 'tags'];
@@ -144,22 +144,24 @@ async function fetchZoteroItems(keys) {
   return out;
 }
 
-async function backfillFromZotero(root, { onProgress, wait } = {}) {
+async function backfillFromZotero(root, { onProgress, wait, selected } = {}) {
   const targets = [];
   for (const { topic, p } of eachPaper(root)) {
+    if (selected && !selected(topic, p.name)) continue;
     const meta = readMeta(root, topic, p.name);
     const key = meta?.sync?.zotero?.key;
     if (!key) continue;
     if (!needsBackfill(meta)) continue;
     targets.push({ topic, name: p.name, key, meta });
   }
-  if (!targets.length) return { stage: 'zotero', total: 0, updated: 0, filled: 0, fields: {} };
+  if (!targets.length) return { stage: 'zotero', total: 0, updated: 0, filled: 0, fields: {}, updatedPapers: [] };
 
   const items = await fetchZoteroItems(targets.map((t) => t.key));
   let updated = 0;
   let filledCount = 0;
   const fields = {};
   const skipped = [];
+  const updatedPapers = [];
   for (const t of targets) {
     if (wait) await wait();
     const data = items.get(t.key);
@@ -168,18 +170,64 @@ async function backfillFromZotero(root, { onProgress, wait } = {}) {
     if (filled.length) {
       writeMeta(root, t.topic, t.name, meta);
       updated += 1;
+      updatedPapers.push({ topic: t.topic, name: t.name });
       filledCount += filled.length;
       for (const f of filled) fields[f] = (fields[f] || 0) + 1;
     }
     if (onProgress && (updated % 20 === 0)) onProgress({ updated, total: targets.length });
   }
-  return { stage: 'zotero', total: targets.length, updated, filled: filledCount, fields, skipped: skipped.length };
+  return { stage: 'zotero', total: targets.length, updated, filled: filledCount, fields, skipped: skipped.length, updatedPapers };
 }
 
-// ── 第 2 档：本地 PDF 抽 DOI → Crossref ───────────────────────────────
-async function backfillFromPdfDoi(root, { onProgress, wait } = {}) {
+// ── 第 2 档：本地 PDF / 已有 DOI → Crossref + OpenAlex ─────────────────
+/** OpenAlex DOI 查询：补 Crossref 没给出，或 Crossref 查询失败的作者/年份/期刊。 */
+export async function openalexByDoi(doi, fetchImpl = globalThis.fetch) {
+  const q = cleanText(doi)?.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '') || '';
+  if (!q || typeof fetchImpl !== 'function') return null;
+  try {
+    // 保留 DOI 中的斜杠，只编码各段；OpenAlex 的 /works/https://doi.org/<doi> 路由才能命中。
+    const url = 'https://api.openalex.org/works/https://doi.org/' + q.split('/').map(encodeURIComponent).join('/') + '?mailto=lit-hub@example.com';
+    const res = await fetchImpl(url, {
+      headers: { accept: 'application/json', 'user-agent': 'dsh-lit-hub/1.4.3 (mailto:noreply@example.com)' },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const m = await res.json();
+    if (!m || m.error) return null;
+    const title = typeof m.title === 'string' ? m.title : (typeof m.display_name === 'string' ? m.display_name : null);
+    const authors = (Array.isArray(m.authorships) ? m.authorships : [])
+      .map((a) => String(a?.author?.display_name || a?.raw_author_name || '').trim())
+      .filter(Boolean)
+      .slice(0, 40);
+    const venue = m?.primary_location?.source?.display_name || m?.host_venue?.display_name || null;
+    const outDoi = String(m?.doi || q).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '');
+    return {
+      title: title ? title.trim() : null,
+      authors: authors.length ? authors : null,
+      year: m.publication_year || null,
+      venue: venue ? String(venue).trim() : null,
+      doi: outDoi || q,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readCachedText(root, topic, name) {
+  const stem = String(name || '').replace(/\.pdf$/i, '');
+  for (const ext of ['.mineru.md', '.txt']) {
+    try {
+      const text = fs.readFileSync(join(root, topic, stem + ext), 'utf8');
+      if (text && text.trim().length > 40) return text.slice(0, 8000);
+    } catch { /* 尝试下一个旁路文本 */ }
+  }
+  return '';
+}
+
+async function backfillFromPdfDoi(root, { onProgress, wait, selected } = {}) {
   const targets = [];
   for (const { topic, p } of eachPaper(root)) {
+    if (selected && !selected(topic, p.name)) continue;
     const meta = readMeta(root, topic, p.name);
     if (!meta || !needsBackfill(meta)) continue;
     targets.push({ topic, name: p.name, meta });
@@ -187,46 +235,91 @@ async function backfillFromPdfDoi(root, { onProgress, wait } = {}) {
   let updated = 0;
   let tried = 0;
   const reasons = {};
+  const updatedPapers = [];
   for (const t of targets) {
     if (wait) await wait();
     tried += 1;
     const file = join(root, t.topic, t.name);
     const text = await extractText(file, 2);
-    let doi = text.text ? findDoi(text.text) : null;
+    let doi = (text.text && findDoi(text.text)) || cleanText(t.meta?.identity?.doi);
     let record = null;
+    let openalex = null;
     if (doi) {
       record = await crossref(doi);
-      // 截断的 DOI（如 10.11949/0438）会被 Crossref 判 404，这里自动放弃
-      if (!record) { reasons['doi-not-found'] = (reasons['doi-not-found'] || 0) + 1; doi = null; }
+      // Crossref 可能对截断/冷门 DOI 返回空，或缺少作者/年份/期刊；再用 OpenAlex 查一次。
+      if (!record || !record.authors?.length || !record.year || !record.venue) openalex = await openalexByDoi(doi);
+      if (!record && !openalex) {
+        reasons['doi-not-found'] = (reasons['doi-not-found'] || 0) + 1;
+        doi = null;
+      }
     } else {
       reasons['no-doi'] = (reasons['no-doi'] || 0) + 1;
     }
+    let nextMeta = t.meta;
+    const filledAll = new Set();
     if (record) {
-      const { meta, filled } = mergeFields(t.meta, {
+      const { meta, filled } = mergeFields(nextMeta, {
         authors: record.authors || null,
         year: record.year || null,
         venue: record.venue || null,
         doi: record.doi || doi,
       }, 'pdf-doi');
-      if (filled.length) {
-        writeMeta(root, t.topic, t.name, meta);
-        updated += 1;
-      }
+      nextMeta = meta;
+      for (const f of filled) filledAll.add(f);
+    }
+    if (openalex) {
+      const { meta, filled } = mergeFields(nextMeta, {
+        authors: openalex.authors || null,
+        year: openalex.year || null,
+        venue: openalex.venue || null,
+        doi: openalex.doi || doi,
+      }, 'openalex-doi');
+      nextMeta = meta;
+      for (const f of filled) filledAll.add(f);
+    }
+    if (filledAll.size) {
+      writeMeta(root, t.topic, t.name, nextMeta);
+      updated += 1;
+      updatedPapers.push({ topic: t.topic, name: t.name });
     }
     if (onProgress && tried % 20 === 0) onProgress({ tried, total: targets.length, updated });
     await new Promise((r) => setTimeout(r, 150));
   }
-  return { stage: 'pdf-doi', total: targets.length, tried, updated, reasons };
+  return { stage: 'pdf-doi', total: targets.length, tried, updated, reasons, updatedPapers };
 }
 
 // ── 第 3 档：Crossref 标题检索（打分双向覆盖）───────────────────────────
 const STOP = new Set(['the', 'a', 'an', 'of', 'for', 'and', 'on', 'in', 'to', 'with', 'by', 'from', 'at', 'as', 'is', 'are', 'using', 'based', 'study', 'new']);
+const SPELLING = {
+  visualisation: 'visualization',
+  characterisation: 'characterization',
+  optimisation: 'optimization',
+  minimisation: 'minimization',
+  maximisation: 'maximization',
+  normalisation: 'normalization',
+  generalisation: 'generalization',
+  localisation: 'localization',
+  organisation: 'organization',
+  modelling: 'modeling',
+  labelled: 'labeled',
+  behaviour: 'behavior',
+  colour: 'color',
+  centre: 'center',
+  fibre: 'fiber',
+  programme: 'program',
+  catalogue: 'catalog',
+  analyse: 'analyze',
+  analysed: 'analyzed',
+  analysing: 'analyzing',
+  defence: 'defense',
+  licence: 'license',
+};
 function tokens(s) {
   const text = String(s || '').toLowerCase();
   const out = [];
   // 拉丁词
   for (const w of text.replace(/[^a-z0-9]+/g, ' ').split(' ')) {
-    if (w.length > 2 && !STOP.has(w)) out.push(w);
+    if (w.length > 2 && !STOP.has(w)) out.push(SPELLING[w] || w);
   }
   // 中文按 2-gram 切（整句当一个词会导致中文标题永远匹配不上）
   for (const run of text.match(/[一-鿿]+/g) || []) {
@@ -245,63 +338,223 @@ export function titleScore(query, title) {
   return (hit / A.size + hit / B.size) / 2;
 }
 
-async function backfillFromCrossrefTitle(root, { threshold = 0.6, limitRows = 3, onProgress, wait } = {}) {
+function plainTitle(s) {
+  return String(s || '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/** 旧题名是不是新题名的“开头一段”（旧版建库截断/下载文件名常留下半截题名）。 */
+export function titlePrefixOf(shortTitle, fullTitle) {
+  const a = plainTitle(shortTitle);
+  const b = plainTitle(fullTitle);
+  if (!a || !b || a === b || !b.startsWith(a)) return false;
+  const last = a.slice(-1);
+  const next = b.charAt(a.length);
+  if (/[a-z0-9]/.test(last) && /[a-z0-9]/.test(next)) return false;
+  // 截断往往只剩长题名的一小半（例如 “A model-based method for visualisation”），
+  // 只要仍是完整词边界上的开头且不算过短，就应视为可修复的截断题名。
+  return a.replace(/\s+/g, '').length >= 4 && a.length >= b.length * 0.25 && b.length > a.length + 2;
+}
+
+function isPlaceholderTitle(s) {
+  const t = String(s || '').trim();
+  return !t || /^(?:untitled|download|document|paper|article|fulltext|unknown|file|\d{1,5})$/i.test(t);
+}
+
+function creationYear(raw) {
+  const m = /(1[89]\d{2}|20\d{2})/.exec(String(raw || ''));
+  const y = m ? Number(m[1]) : null;
+  if (!y) return null;
+  return y >= 1900 && y <= new Date().getFullYear() + 1 ? y : null;
+}
+
+async function lookupCrossrefTitle(query, limitRows = 5) {
+  const url = 'https://api.crossref.org/works?rows=' + limitRows + '&select=DOI,title,author,issued,container-title&query.bibliographic=' + encodeURIComponent(query.slice(0, 240));
+  try {
+    const res = await fetch(url, { headers: { 'user-agent': 'dsh-lit-hub/1.4.3 (mailto:noreply@example.com)' }, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) return null;
+    const body = await res.json();
+    let best = null;
+    for (const it of body?.message?.items || []) {
+      const title = Array.isArray(it.title) ? it.title[0] : it.title;
+      if (!title) continue;
+      const s = titleScore(query, title);
+      if (!best || s > best.score) best = { score: s, item: it, title };
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function backfillFromCrossrefTitle(root, { threshold = 0.6, limitRows = 5, onProgress, wait, selected } = {}) {
   const targets = [];
   for (const { topic, p } of eachPaper(root)) {
+    if (selected && !selected(topic, p.name)) continue;
     const meta = readMeta(root, topic, p.name);
     if (!meta || !needsBackfill(meta)) continue;
     const title = String(meta?.identity?.title || '').trim();
-    if (title.length < 8) continue;
     targets.push({ topic, name: p.name, title, meta });
   }
   let updated = 0;
+  let processed = 0;
   const review = [];
+  const inferred = [];
+  const updatedPapers = [];
   for (const t of targets) {
     if (wait) await wait();
-    const url = 'https://api.crossref.org/works?rows=' + limitRows + '&select=DOI,title,author,issued,container-title&query.bibliographic=' + encodeURIComponent(t.title.slice(0, 200));
+    processed += 1;
+    let meta = t.meta;
+    let changed = false;
     let best = null;
+    let extracted = null;
+    let yearFallback = null;
+
+    // 先用 PDF 内容题名修复截断/占位题名。即使作者年份已能从 DOI 查到，也要先做，
+    // 否则后续 needsBackfill 变 false 会跳过标题修复。
+    const file = join(root, t.topic, t.name);
     try {
-      const res = await fetch(url, { headers: { 'user-agent': 'dsh-lit-hub/1.4.2' }, signal: AbortSignal.timeout(15000) });
-      if (res.ok) {
-        const body = await res.json();
-        for (const it of body?.message?.items || []) {
-          const title = Array.isArray(it.title) ? it.title[0] : it.title;
-          const s = titleScore(t.title, title);
-          if (!best || s > best.score) best = { score: s, item: it, title };
+      extracted = await extractPaperTitle(file, { text: readCachedText(root, t.topic, t.name) });
+    } catch { /* 读取失败仍可用旧题名检索 */ }
+    const oldTitle = String(meta?.identity?.title || '').trim();
+    const contentTitle = String(extracted?.title || '').trim();
+    if (contentTitle && (!oldTitle || isPlaceholderTitle(oldTitle) || titlePrefixOf(oldTitle, contentTitle))) {
+      meta.identity = meta.identity || {};
+      meta.identity.title_previous = oldTitle || null;
+      meta.identity.title = contentTitle;
+      meta.identity.title_source = extracted.source || 'content';
+      meta.identity.title_fixed_at = new Date().toISOString();
+      meta.identity.meta_source = [...new Set([...(meta.identity.meta_source || []), 'content-title'])];
+      meta.identity.meta_filled_at = new Date().toISOString();
+      changed = true;
+    }
+
+    // 有 DOI 但没在 PDF 阶段补全（或单独跑了标题检索）：先试试 Crossref / OpenAlex 注册信息。
+    const existingDoi = cleanText(meta?.identity?.doi);
+    if (existingDoi) {
+      const record = await crossref(existingDoi);
+      let openalex = null;
+      if (!record || !record.authors?.length || !record.year || !record.venue) openalex = await openalexByDoi(existingDoi);
+      if (record) {
+        const merged = mergeFields(meta, {
+          authors: record.authors || null,
+          year: record.year || null,
+          venue: record.venue || null,
+          doi: record.doi || existingDoi,
+        }, 'pdf-doi');
+        meta = merged.meta;
+        if (merged.filled.length) changed = true;
+      }
+      if (openalex) {
+        const merged = mergeFields(meta, {
+          authors: openalex.authors || null,
+          year: openalex.year || null,
+          venue: openalex.venue || null,
+          doi: openalex.doi || existingDoi,
+        }, 'openalex-doi');
+        meta = merged.meta;
+        if (merged.filled.length) changed = true;
+      }
+    }
+
+    if (needsBackfill(meta)) {
+      let currentTitle = String(meta?.identity?.title || '').trim();
+      const queries = [];
+      const addQuery = (q) => {
+        const v = String(q || '').trim();
+        if (v.length >= 6 && !queries.some((x) => x.toLowerCase() === v.toLowerCase())) queries.push(v);
+      };
+      addQuery(contentTitle);
+      addQuery(currentTitle);
+      for (let i = 0; i < queries.length; i += 1) {
+        if (wait) await wait();
+        const candidate = await lookupCrossrefTitle(queries[i], limitRows);
+        if (candidate && (!best || candidate.score > best.score)) best = { ...candidate, query: queries[i] };
+        if (best && best.score >= 0.98) break;
+        if (i + 1 < queries.length) await new Promise((r) => setTimeout(r, 800));
+      }
+      if (best && best.score >= threshold) {
+        const it = best.item;
+        const authors = (it.author || []).map((a) => [a.family, a.given].filter(Boolean).join(', ')).filter(Boolean);
+        const merged = mergeFields(meta, {
+          authors: authors.length ? authors : null,
+          year: it.issued?.['date-parts']?.[0]?.[0] || null,
+          venue: Array.isArray(it['container-title']) ? it['container-title'][0] : it['container-title'] || null,
+          doi: it.DOI || null,
+        }, 'crossref-title');
+        meta = merged.meta;
+        if (merged.filled.length) changed = true;
+        const canonical = String(best.title || '').trim();
+        currentTitle = String(meta?.identity?.title || '').trim();
+        if (canonical && (isPlaceholderTitle(currentTitle) || titlePrefixOf(currentTitle, canonical))) {
+          meta.identity.title_previous = currentTitle;
+          meta.identity.title = canonical;
+          meta.identity.title_source = 'crossref';
+          meta.identity.title_fixed_at = new Date().toISOString();
+          meta.identity.meta_source = [...new Set([...(meta.identity.meta_source || []), 'crossref-title'])];
+          meta.identity.meta_filled_at = new Date().toISOString();
+          changed = true;
         }
       }
-    } catch { /* 网络问题当没找到 */ }
-    if (best && best.score >= threshold) {
-      const it = best.item;
-      const authors = (it.author || []).map((a) => [a.family, a.given].filter(Boolean).join(', ')).filter(Boolean);
-      const { meta, filled } = mergeFields(t.meta, {
-        authors: authors.length ? authors : null,
-        year: it.issued?.['date-parts']?.[0]?.[0] || null,
-        venue: Array.isArray(it['container-title']) ? it['container-title'][0] : it['container-title'] || null,
-        doi: it.DOI || null,
-      }, 'crossref-title');
-      if (filled.length) {
-        writeMeta(root, t.topic, t.name, meta);
-        updated += 1;
-      }
-    } else {
-      review.push({ topic: t.topic, name: t.name, title: t.title, best: best ? Number(best.score.toFixed(2)) : 0, candidate: best?.title || '' });
     }
-    if (onProgress && (updated + review.length) % 10 === 0) onProgress({ done: updated + review.length, total: targets.length, updated });
-    await new Promise((r) => setTimeout(r, 1000));
+
+    // 会议/会议文集常没被 Crossref 收录；年份缺失时可用 PDF 元数据的创建年份兜底，并明确标记来源。
+    if (missingFields(meta).year && extracted?.createdAt) {
+      const y = creationYear(extracted.createdAt);
+      if (y) {
+        const merged = mergeFields(meta, { year: y }, 'pdf-created');
+        meta = merged.meta;
+        if (merged.filled.length) { changed = true; yearFallback = y; }
+      }
+    }
+
+    if (changed) {
+      writeMeta(root, t.topic, t.name, meta);
+      updated += 1;
+      updatedPapers.push({ topic: t.topic, name: t.name });
+    }
+    if (yearFallback) {
+      inferred.push({ topic: t.topic, name: t.name, title: String(meta?.identity?.title || t.title || ''), year: yearFallback, source: 'pdf-created' });
+    }
+    if (needsBackfill(meta)) {
+      review.push({
+        topic: t.topic,
+        name: t.name,
+        title: String(meta?.identity?.title || t.title || ''),
+        best: best ? Number(best.score.toFixed(2)) : 0,
+        candidate: best?.title || '',
+        reason: best && best.score >= threshold ? 'crossref-fields-incomplete' : 'no-title-match',
+      });
+    }
+    if (onProgress && (processed % 5 === 0 || processed === targets.length)) onProgress({ done: processed, total: targets.length, updated });
+    await new Promise((r) => setTimeout(r, 800));
   }
-  return { stage: 'crossref-title', total: targets.length, updated, review };
+  return { stage: 'crossref-title', total: targets.length, updated, review, inferred, updatedPapers };
 }
 
-/** 一次跑完三档；stage 可指定 'zotero' | 'pdf' | 'crossref' | 'all' */
-export async function runBackfill(root, { stage = 'all', onProgress, backup = true, wait } = {}) {
+/** 一次跑完三档；stage 可指定 'zotero' | 'pdf' | 'crossref' | 'all'，only 可限定文献 */
+export async function runBackfill(root, { stage = 'all', onProgress, backup = true, wait, only = null } = {}) {
   const before = backup ? backupMetas(root) : null;
   const out = { backup: before, stages: [] };
-  if (stage === 'all' || stage === 'zotero') out.stages.push(await backfillFromZotero(root, { onProgress, wait }));
-  if (stage === 'all' || stage === 'pdf') out.stages.push(await backfillFromPdfDoi(root, { onProgress, wait }));
-  if (stage === 'all' || stage === 'crossref') out.stages.push(await backfillFromCrossrefTitle(root, { onProgress, wait }));
+  const onlySet = Array.isArray(only) && only.length
+    ? new Set(only.map((o) => String(o.topic) + '\u0000' + String(o.name)))
+    : null;
+  const selected = onlySet ? (topic, name) => onlySet.has(topic + '\u0000' + name) : null;
+  const runStage = async (name, fn) => {
+    try { out.stages.push(await fn()); }
+    catch (err) { out.stages.push({ stage: name, error: String((err && err.message) || err) }); }
+  };
+  if (stage === 'all' || stage === 'zotero') await runStage('zotero', () => backfillFromZotero(root, { onProgress, wait, selected }));
+  if (stage === 'all' || stage === 'pdf') await runStage('pdf-doi', () => backfillFromPdfDoi(root, { onProgress, wait, selected }));
+  if (stage === 'all' || stage === 'crossref') await runStage('crossref-title', () => backfillFromCrossrefTitle(root, { onProgress, wait, selected }));
+  const updatedMap = new Map();
+  for (const s of out.stages) {
+    for (const it of s.updatedPapers || []) updatedMap.set(it.topic + '\u0000' + it.name, it);
+  }
+  out.updatedPapers = [...updatedMap.values()];
+  out.updated = out.updatedPapers.length;
   let need = 0;
   for (const { topic, p } of eachPaper(root)) {
+    if (selected && !selected(topic, p.name)) continue;
     const m = readMeta(root, topic, p.name);
     if (m && needsBackfill(m)) need += 1;
   }

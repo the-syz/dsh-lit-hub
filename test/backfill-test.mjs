@@ -6,7 +6,7 @@ import assert from 'node:assert';
 import { pathToFileURL } from 'node:url';
 
 const DIST = pathToFileURL(path.join(import.meta.dirname, '..', 'dist')).href;
-const { missingFields, needsBackfill, zoteroToFields, mergeFields, titleScore, backupMetas, countNeedBackfill, parseManualRows, applyManualMeta, listNeedBackfill } = await import(DIST + '/backfill.js');
+const { missingFields, needsBackfill, zoteroToFields, mergeFields, titleScore, titlePrefixOf, backupMetas, countNeedBackfill, parseManualRows, applyManualMeta, listNeedBackfill } = await import(DIST + '/backfill.js');
 const lib = await import(DIST + '/library.js');
 
 let pass = 0;
@@ -83,6 +83,14 @@ ok('titleScore：双向覆盖，长度差异不虚高', () => {
   assert.equal(titleScore('换热器', '换热器'), 1);
   assert.ok(titleScore('管壳式换热器内部流场数值模拟', '管壳式换热器内部流场三维数值模拟') > 0.7);
   assert.ok(titleScore('管壳式换热器内部流场数值模拟', '换热设备结垢机理分析与高效除垢防垢方案') < 0.15);
+});
+
+ok('titlePrefixOf：较长题名被截成不到一半时仍识别为可修复的前缀', () => {
+  const full = 'A model-based method for visualisation monitoring and diagnosis of fouling in heat exchangers';
+  assert.equal(titlePrefixOf('A model-based method for visualisation', full), true);
+  assert.equal(titlePrefixOf('A model-based method for visualisation monitoring', full), true);
+  assert.equal(titlePrefixOf('A model-based method', full), false);
+  assert.equal(titlePrefixOf('visualisation monitoring', full), false);
 });
 
 function makeLib(root) {
